@@ -4,16 +4,9 @@
 name: Build images
 
 on:
+  # Manual only for now: development builds run locally (scripts/build.sh).
+  # Push/schedule triggers come back once the port stabilises.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'device/**'
-      - 'config/**'
-      - 'scripts/**'
-      - '.github/workflows/build.yml'
-  schedule:
-    - cron: '0 0 * * 5' # weekly, Friday 00:00 UTC, catches pmaports drift
 
 concurrency:
   group: build-${{ github.ref }}
