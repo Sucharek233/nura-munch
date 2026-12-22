@@ -550,9 +550,11 @@
 	 */
 };
 
-&i2c15 {
-	clock-frequency = <100000>;
+&i2c11 {
+	clock-frequency = <400000>;
 	status = "okay";
+
+	/* stock also has charge pump slaves here (bq25970 @0x66 / ln8000 @0x51) */
 
 	typec-mux@42 {
 		compatible = "fcs,fsa4480";
@@ -571,8 +573,34 @@
 	};
 };
 
-&i2c16 {
+&i2c15 {
+	clock-frequency = <400000>;
 	status = "okay";
+
+	/* stock also has the charge pump master here (bq25970 @0x66 / ln8000 @0x51) */
+
+	vibrator@5a {
+		compatible = "awinic,aw86927";
+		reg = <0x5a>;
+		interrupts-extended = <&tlmm 129 IRQ_TYPE_EDGE_FALLING>;
+		reset-gpios = <&tlmm 130 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&haptics_default>;
+		pinctrl-names = "default";
+	};
+};
+
+&i2c16 {
+	clock-frequency = <400000>;
+	status = "okay";
+
+	/*
+	 * TI BQ27Z561 fuel gauge (stock: qcom,support-ext-fg). Read-only
+	 * use: no monitored-battery, so the driver never writes its NVM.
+	 */
+	fuel-gauge@55 {
+		compatible = "ti,bq27z561";
+		reg = <0x55>;
+	};
 
 	pm8008: pmic@8 {
 		compatible = "qcom,pm8008";
@@ -787,12 +815,6 @@
 	};
 };
 
-&pm8150b_fg {
-	status = "okay";
-	monitored-battery = <&battery>;
-	power-supplies = <&pm8150b_charger>;
-};
-
 &pm8150b_charger {
 	status = "okay";
 	monitored-battery = <&battery>;
@@ -865,6 +887,22 @@
 			drive-strength = <16>;
 			output-low;
 			bias-pull-up;
+		};
+	};
+
+	haptics_default: haptics-default-state {
+		irq-pins {
+			pins = "gpio129";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		reset-pins {
+			pins = "gpio130";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
 		};
 	};
 
