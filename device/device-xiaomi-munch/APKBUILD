@@ -1,0 +1,36 @@
+# Reference: <https://postmarketos.org/devicepkg>
+pkgname=device-xiaomi-munch
+pkgdesc="Xiaomi POCO F4"
+pkgver=1
+pkgrel=0
+url="https://github.com/Sucharek233/nura-munch"
+license="MIT"
+arch="aarch64"
+options="!check !archcheck"
+depends="
+	linux-postmarketos-qcom-sm8250-munch
+	firmware-xiaomi-munch
+	mkbootimg
+	postmarketos-base
+	qbootctl
+	mesa-vulkan-freedreno
+	linux-firmware-qcom
+	linux-firmware-qca
+	linux-firmware-ath11k
+"
+makedepends="devicepkg-dev"
+source="
+	deviceinfo
+	modules-initfs
+"
+
+build() {
+	devicepkg_build $startdir $pkgname
+}
+
+package() {
+	devicepkg_package $startdir $pkgname
+}
+
+sha512sums="
+"
