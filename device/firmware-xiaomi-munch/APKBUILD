@@ -1,0 +1,27 @@
+# Firmware for the Xiaomi POCO F4 (munch), from its stock firmware.
+# Files and provenance: https://github.com/Sucharek233/nura-munch-firmware
+pkgname=firmware-xiaomi-munch
+pkgver=1
+pkgrel=0
+pkgdesc="Firmware for Xiaomi POCO F4"
+url="https://github.com/Sucharek233/nura-munch-firmware"
+arch="aarch64"
+license="proprietary"
+options="!strip !check !archcheck !tracedeps textrels pmb:cross-native"
+
+_commit="6c5c188d7e7546bd3849cfd979ef5ecad506046e"
+source="
+	$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
+	30-initramfs-firmware.files
+"
+builddir="$srcdir/nura-munch-firmware-$_commit"
+
+package() {
+	cp -a "$builddir/lib" "$pkgdir/"
+	find "$pkgdir/lib" -type f -exec chmod 644 {} +
+	install -Dm644 "$srcdir/30-initramfs-firmware.files" -t \
+		"$pkgdir/usr/share/mkinitfs/files"
+}
+
+sha512sums="
+"

@@ -1,0 +1,60 @@
+# Builds xiaomi-munch images (boot.img + rootfs) with the packages in
+# device/. Uses the same scripts as a local build (scripts/), so a green
+# CI run and a local build produce the same thing.
+name: Build images
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'device/**'
+      - 'config/**'
+      - 'scripts/**'
+      - '.github/workflows/build.yml'
+  schedule:
+    - cron: '0 0 * * 5' # weekly, Friday 00:00 UTC, catches pmaports drift
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      NM_HOME: ${{ github.workspace }}/../nm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up pmbootstrap and pmaports
+        run: COPY=1 scripts/pmb-setup.sh
+
+      - name: Build kernel
+        run: scripts/build.sh kernel
+
+      - name: Build image
+        run: scripts/build.sh image
+
+      - name: Compress rootfs
+        run: xz -T0 -6 out/rootfs-xiaomi-munch.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-munch-${{ github.sha }}
+          path: out/*
+          retention-days: 30
+
+      - name: Upload pmbootstrap log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log
+          path: ${{ env.NM_HOME }}/work/log.txt
+          if-no-files-found: warn
