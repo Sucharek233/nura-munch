@@ -4,8 +4,8 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 
 | Milestone | Area | State |
 |---|---|---|
-| M0 | Repo scaffold, packages, CI | 🚧 |
-| M1 | Boot with a munch-native DTS (no alioth DTS) | ❌ |
+| M0 | Repo scaffold, packages, CI | 🧪 first CI run pending |
+| M1 | Boot with a munch-native DTS (no alioth DTS) | 🧪 DTS done, untested |
 | M2 | Display (L11R panel driver) + touch | ❌ |
 | M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | ❌ |
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ❌ |
@@ -14,3 +14,21 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 | M7 | Modem (SDX55) data/voice, GPS | ❌ |
 | M8 | Cameras (wide + front first) | ❌ |
 | M9 | Suspend, thermal, long soak test | ❌ |
+
+## M1 notes: munch DTS vs the alioth DTS it started from
+
+Done (see `git log -- device/linux-postmarketos-qcom-sm8250-munch/sm8250-xiaomi-munch.dts`):
+
+- regulators set to stock munch values (L13A, L5C, L3C, PM8008 LDOs)
+- battery: 4500 mAh, charge voltage 4.45 V (stock non-FCC float)
+- fuel gauge: BQ27Z561 on i2c16 instead of the unused PM8150B FG
+- removed alioth cameras and CS35L41 amps (they touched munch's
+  fingerprint rail and the TFA9874 reset line)
+- FSA4480 moved to i2c11; AW86927 haptics added on i2c15
+- munch's own firmware (zap, ADSP, SLPI); CDSP/Venus off (no firmware yet)
+
+Still interim (from alioth, proven on munch): AMS667 panel driver, FT8756
+touch driver. Replaced at M2 by the L11R panel / FT3658U drivers.
+
+What to check on first boot: `dmesg` for the bq27z561 (`upower -d` battery
+% vs Android), aw86927 chip-id probe, remoteproc adsp/slpi start.
