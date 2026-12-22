@@ -1,4 +1,4 @@
 # iio-sensor-proxy with libssc: accelerometer mount matrix.
-# Hand test with the identity matrix: portrait read "bottom-up" and upside
-# down read "normal", left/right were correct -> only the Y axis is flipped.
-SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}+="1, 0, 0; 0, -1, 0; 0, 0, 1"
+# Hand tests with the identity matrix: portrait read "bottom-up" and
+# left/right were swapped -> X and Y flipped (sensor rotated 180 degrees).
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}+="-1, 0, 0; 0, -1, 0; 0, 0, 1"
