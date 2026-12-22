@@ -7,10 +7,10 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 | M0 | Repo scaffold, packages, CI | ✅ builds locally; CI run pending |
 | M1 | Boot with a munch-native DTS (no alioth DTS) | ✅ boots; GPU, display, touch, Wi-Fi, BT, USB gadget + host |
 | M2 | Display (L11R panel driver) + touch | 🚧 works with alioth ams667/ft8756 drivers; native drivers pending |
-| M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | 🧪 fuel gauge reads; PD negotiates 9 V/3 A, charger input now follows TCPM (was stuck at 500 mA), awaiting test; fast charge capped at 1.5 A |
+| M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | 🚧 fuel gauge reads; PD negotiates 9 V/3 A but charging is still slow (~0.7 A into the battery) even with the 0003 TCPM input-limit patch; fast charge capped at 1.5 A; no charge pumps (67 W) |
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ❌ |
 | M5 | Haptics: AW86927 | ✅ 170 Hz drive + feedbackd theme, taps felt everywhere |
-| M6 | Sensors via SLPI (munch sensor registry) | 🚧 packaged build: accel, light, compass work; accel Y-axis mount matrix fix awaiting test; proximity missing |
+| M6 | Sensors via SLPI (munch sensor registry) | ✅ accel (auto-rotate), light, compass; 🚧 proximity: SSC exposes no proximity sensor (TCS3701 prox not coming up) |
 | M7 | Modem (SDX55) data/voice, GPS | ❌ |
 | M8 | Cameras (wide + front first) | ❌ |
 | M9 | Suspend, thermal, long soak test | ❌ |

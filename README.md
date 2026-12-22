@@ -25,6 +25,17 @@ from munch's own stock device tree and firmware.
 See [STATUS.md](STATUS.md). Hardware facts and where each one comes from:
 [docs/HARDWARE.md](docs/HARDWARE.md).
 
+## Known behaviour
+
+- **Phosh sits on the loading screen for up to ~30 s right after boot.**
+  The sensors run on the SLPI DSP, which only comes up about 35 s after
+  boot. Phosh checks for an accelerometer just once, when it starts, so a
+  login before that would leave you without auto-rotate until the next
+  login. The device package therefore makes phosh wait (at most 30 s) for
+  iio-sensor-proxy to report the accelerometer
+  (`/usr/lib/systemd/user/mobi.phosh.Shell.service.d/50-munch-wait-accel.conf`).
+  A later login is not delayed.
+
 ## Building
 
 See [docs/BUILDING.md](docs/BUILDING.md).
