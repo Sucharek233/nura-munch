@@ -541,13 +541,48 @@
 };
 
 &i2c3 {
-	clock-frequency = <1000000>;
+	clock-frequency = <400000>;
 	status = "okay";
 
 	/*
-	 * Speaker amps: 2x NXP TFA9874 @0x34 (top) / 0x35 (bottom),
-	 * IRQ GPIO 113/112, reset GPIO 114/140. Driver pending (M4).
+	 * Speaker amps: 2x NXP TFA9874 (rev 0x0c74), top 0x34 / bottom 0x35,
+	 * fed by TERT MI2S (top: left slot, bottom: right slot). Boost coil
+	 * current and trip levels from the stock tfa98xx.cnt device lists;
+	 * boost voltages and gain stay at the chip defaults (same voltages
+	 * as stock, gain slightly below stock). The top amp's output also
+	 * feeds the earpiece through a switch on GPIO 127 (left as is).
 	 */
+	top_spkr: speaker-amp@34 {
+		compatible = "nxp,tfa9874";
+		reg = <0x34>;
+
+		pinctrl-0 = <&spkr_top_default>;
+		pinctrl-names = "default";
+
+		sound-channel = <0>;
+		sound-name-prefix = "Top Speaker";
+		max-coil-current = <11>;
+		first-boost-trip-lvl = <10>;
+		second-boost-trip-lvl = <5>;
+
+		#sound-dai-cells = <0>;
+	};
+
+	bottom_spkr: speaker-amp@35 {
+		compatible = "nxp,tfa9874";
+		reg = <0x35>;
+
+		pinctrl-0 = <&spkr_bottom_default>;
+		pinctrl-names = "default";
+
+		sound-channel = <1>;
+		sound-name-prefix = "Bottom Speaker";
+		max-coil-current = <11>;
+		first-boost-trip-lvl = <10>;
+		second-boost-trip-lvl = <5>;
+
+		#sound-dai-cells = <0>;
+	};
 };
 
 &i2c11 {
@@ -849,6 +884,27 @@
 	status = "okay";
 };
 
+&q6afedai {
+	dai@20 {
+		reg = <TERTIARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
+
+	dai@1 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
+	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
+};
+
 &qupv3_id_0 {
 	status = "okay";
 };
@@ -869,9 +925,67 @@
 	status = "disabled";
 };
 
+&sound {
+	compatible = "qcom,sm8250-sndcard";
+	model = "Xiaomi POCO F4";
+
+	pinctrl-0 = <&tert_mi2s_active>;
+	pinctrl-names = "default";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	mm2-dai-link {
+		link-name = "MultiMedia2";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA2>;
+		};
+	};
+
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
+	speaker-dai-link {
+		link-name = "Speaker Playback";
+
+		codec {
+			sound-dai = <&top_spkr>, <&bottom_spkr>;
+		};
+
+		cpu {
+			sound-dai = <&q6afedai TERTIARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};
+
 &slpi {
 	firmware-name = "qcom/sm8250/xiaomi/munch/slpi.mbn";
 	status = "okay";
+};
+
+&tert_mi2s_active {
+	data1-pins {
+		pins = "gpio137";
+		function = "mi2s2_data1";
+		drive-strength = <8>;
+		bias-disable;
+		output-high;
+	};
 };
 
 &tlmm {
@@ -893,6 +1007,41 @@
 			function = "gpio";
 			drive-strength = <16>;
 			output-low;
+			bias-pull-up;
+		};
+	};
+
+	/* stock smartpa_*_active: reset low (running), IRQ pulled up */
+	spkr_top_default: spkr-top-default-state {
+		reset-pins {
+			pins = "gpio114";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+			output-low;
+		};
+
+		irq-pins {
+			pins = "gpio113";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+	};
+
+	spkr_bottom_default: spkr-bottom-default-state {
+		reset-pins {
+			pins = "gpio140";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+			output-low;
+		};
+
+		irq-pins {
+			pins = "gpio112";
+			function = "gpio";
+			drive-strength = <2>;
 			bias-pull-up;
 		};
 	};
