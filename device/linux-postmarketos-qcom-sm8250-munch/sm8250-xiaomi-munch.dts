@@ -584,6 +584,8 @@
 		reg = <0x5a>;
 		interrupts-extended = <&tlmm 129 IRQ_TYPE_EDGE_FALLING>;
 		reset-gpios = <&tlmm 130 GPIO_ACTIVE_LOW>;
+		/* stock DT: vib_f0_pre = <1700> (170.0 Hz) */
+		awinic,lra-resonance-hz = <170>;
 		pinctrl-0 = <&haptics_default>;
 		pinctrl-names = "default";
 	};
@@ -779,6 +781,9 @@
 		data-role = "dual";
 		try-power-role = "sink";
 		self-powered;
+
+		/* PM8150B internal OTG boost (stock ext_5v_boost is disabled) */
+		vbus-supply = <&pm8150b_vbus>;
 
 		op-sink-microwatt = <33000000>;
 

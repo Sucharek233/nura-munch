@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=0
+pkgrel=1
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -10,6 +10,7 @@ options="!check !archcheck"
 depends="
 	linux-postmarketos-qcom-sm8250-munch
 	firmware-xiaomi-munch
+	bootmac
 	mkbootimg
 	postmarketos-base
 	qbootctl

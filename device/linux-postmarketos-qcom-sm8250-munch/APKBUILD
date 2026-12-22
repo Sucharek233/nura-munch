@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=0
+pkgrel=1
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -44,6 +44,7 @@ source="
 	config-$_flavor.$arch
 	sm8250-xiaomi-munch.dts
 	0001-alioth-panel-and-touchscreen-drivers.patch
+	0002-aw86927-dt-configurable-resonance.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -83,6 +84,7 @@ package() {
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
 7b49fe5c0816990b495d57f92e6b43367111753384b1f02d45c9b35814c87b501e096f53baac4838d2eb86aa3ada49ddd049ea8842e1c6871b0e3674c4de0782  config-postmarketos-qcom-sm8250-munch.aarch64
-9458319d15c664fe76d02ad7d79a0b1382f8f0d1601e4e4b247e5f781c5f56dd579f4c85e1a5b18c0ff8dc6e4c266a1972ae9e729e81526cc20a10806106c17c  sm8250-xiaomi-munch.dts
+71cffa71e6477858aa3b948b33da813f515ae579b6f53dfd4d16472731d6fe20a580d81b0a0f31feb862b65e2d8701fb5389ffd6e0171211be972c1badb2f43c  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
+03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 "

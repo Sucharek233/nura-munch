@@ -1,0 +1,135 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] Input: aw86927 - drive the LRA at a DT-given resonance
+
+The built-in sine table is one ~235 Hz period at the 24 kHz SRAM rate,
+tuned for the Fairphone LRAs. The POCO F4 LRA resonates at 170 Hz
+(stock DT vib_f0_pre = 1700) and vibrates weakly when driven at 235 Hz.
+
+Add optional awinic,lra-resonance-hz and awinic,waveform-amplitude
+(1..127, default 84 as before) properties; without them the old table
+is used unchanged.
+
+---
+diff --git a/drivers/input/misc/aw86927.c b/drivers/input/misc/aw86927.c
+index f53b8f004..5af686699 100644
+--- a/drivers/input/misc/aw86927.c
++++ b/drivers/input/misc/aw86927.c
+@@ -10,9 +10,11 @@
+ #include <linux/bitfield.h>
+ #include <linux/bits.h>
+ #include <linux/delay.h>
++#include <linux/fixp-arith.h>
+ #include <linux/gpio/consumer.h>
+ #include <linux/i2c.h>
+ #include <linux/input.h>
++#include <linux/math64.h>
+ #include <linux/module.h>
+ #include <linux/regmap.h>
+ #include <linux/regulator/consumer.h>
+@@ -194,6 +196,8 @@ struct aw86927_data {
+ 	struct regmap *regmap;
+ 	struct gpio_desc *reset_gpio;
+ 	u16 level;
++	const u8 *waveform;
++	size_t waveform_len;
+ };
+ 
+ static const struct regmap_config aw86927_regmap_config = {
+@@ -226,14 +230,49 @@ struct aw86927_sram_waveform_header {
+ 	__be16 end_address;
+ } __packed;
+ 
+-static const struct aw86927_sram_waveform_header sram_waveform_header = {
+-	.version = 0x01,
+-	.start_address = cpu_to_be16(AW86927_RAM_BASE_ADDR +
+-			sizeof(struct aw86927_sram_waveform_header)),
+-	.end_address = cpu_to_be16(AW86927_RAM_BASE_ADDR +
+-			sizeof(struct aw86927_sram_waveform_header) +
+-			ARRAY_SIZE(aw86927_waveform) - 1),
+-};
++/* SRAM sample rate set in aw86927_haptic_init() (WAVDAT_24K) */
++#define AW86927_SRAM_RATE_HZ		24000
++#define AW86927_DEFAULT_AMPLITUDE	84
++
++/*
++ * Build one period of a sine at the LRA's resonance frequency. Driving an LRA
++ * off resonance makes it vibrate much weaker; the built-in table is ~235 Hz.
++ */
++static int aw86927_build_waveform(struct aw86927_data *haptics)
++{
++	u32 f0, amp = AW86927_DEFAULT_AMPLITUDE;
++	unsigned int i, len;
++	u8 *wave;
++
++	haptics->waveform = aw86927_waveform;
++	haptics->waveform_len = ARRAY_SIZE(aw86927_waveform);
++
++	if (device_property_read_u32(haptics->dev, "awinic,lra-resonance-hz", &f0))
++		return 0;
++
++	device_property_read_u32(haptics->dev, "awinic,waveform-amplitude", &amp);
++	if (f0 < 60 || f0 > 1000 || amp < 1 || amp > 127)
++		return dev_err_probe(haptics->dev, -EINVAL,
++				     "invalid resonance %u Hz / amplitude %u\n", f0, amp);
++
++	len = DIV_ROUND_CLOSEST(AW86927_SRAM_RATE_HZ, f0);
++	wave = devm_kmalloc(haptics->dev, len, GFP_KERNEL);
++	if (!wave)
++		return -ENOMEM;
++
++	for (i = 0; i < len; i++) {
++		s64 v = (s64)amp * fixp_sin32_rad(i, len);
++
++		wave[i] = (u8)(s8)DIV_S64_ROUND_CLOSEST(v, 0x7fffffff);
++	}
++
++	haptics->waveform = wave;
++	haptics->waveform_len = len;
++	dev_dbg(haptics->dev, "waveform: %u Hz, %u samples, amplitude %u\n",
++		f0, len, amp);
++
++	return 0;
++}
+ 
+ static int aw86927_wait_enter_standby(struct aw86927_data *haptics)
+ {
+@@ -612,6 +651,7 @@ static int aw86927_haptic_init(struct aw86927_data *haptics)
+ 
+ static int aw86927_ram_init(struct aw86927_data *haptics)
+ {
++	struct aw86927_sram_waveform_header hdr;
+ 	int err;
+ 
+ 	err = aw86927_wait_enter_standby(haptics);
+@@ -651,14 +691,18 @@ static int aw86927_ram_init(struct aw86927_data *haptics)
+ 		return err;
+ 
+ 	/* Write waveform header to SRAM */
++	hdr.version = 0x01;
++	hdr.start_address = cpu_to_be16(AW86927_RAM_BASE_ADDR + sizeof(hdr));
++	hdr.end_address = cpu_to_be16(AW86927_RAM_BASE_ADDR + sizeof(hdr) +
++				      haptics->waveform_len - 1);
+ 	err = regmap_noinc_write(haptics->regmap, AW86927_RAMDATA_REG,
+-				 &sram_waveform_header, sizeof(sram_waveform_header));
++				 &hdr, sizeof(hdr));
+ 	if (err)
+ 		return err;
+ 
+ 	/* Write waveform to SRAM */
+ 	err = regmap_noinc_write(haptics->regmap, AW86927_RAMDATA_REG,
+-				 aw86927_waveform, ARRAY_SIZE(aw86927_waveform));
++				 haptics->waveform, haptics->waveform_len);
+ 	if (err)
+ 		return err;
+ 
+@@ -775,6 +819,10 @@ static int aw86927_probe(struct i2c_client *client)
+ 
+ 	i2c_set_clientdata(client, haptics);
+ 
++	err = aw86927_build_waveform(haptics);
++	if (err)
++		return err;
++
+ 	haptics->regmap = devm_regmap_init_i2c(client, &aw86927_regmap_config);
+ 	if (IS_ERR(haptics->regmap))
+ 		return dev_err_probe(haptics->dev, PTR_ERR(haptics->regmap),
