@@ -4,8 +4,8 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 
 | Milestone | Area | State |
 |---|---|---|
-| M0 | Repo scaffold, packages, CI | 🧪 first CI run pending |
-| M1 | Boot with a munch-native DTS (no alioth DTS) | 🧪 DTS done, untested |
+| M0 | Repo scaffold, packages, CI | ✅ builds locally; CI run pending |
+| M1 | Boot with a munch-native DTS (no alioth DTS) | 🧪 image built, awaiting first boot |
 | M2 | Display (L11R panel driver) + touch | ❌ |
 | M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | ❌ |
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ❌ |

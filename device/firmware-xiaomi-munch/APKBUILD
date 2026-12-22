@@ -17,6 +17,7 @@ source="
 builddir="$srcdir/nura-munch-firmware-$_commit"
 
 package() {
+	mkdir -p "$pkgdir"
 	cp -a "$builddir/lib" "$pkgdir/"
 	find "$pkgdir/lib" -type f -exec chmod 644 {} +
 	install -Dm644 "$srcdir/30-initramfs-firmware.files" -t \
