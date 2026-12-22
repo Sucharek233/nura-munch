@@ -6,10 +6,10 @@ the alioth DTS. Interim for munch: both are proven on munch hardware.
 The panel driver is to be replaced by a munch L11R driver (M2).
 
 diff --git a/drivers/gpu/drm/panel/Kconfig b/drivers/gpu/drm/panel/Kconfig
-index 7537f91aad93..197af21ac891 100644
+index a550338f4..294326f71 100644
 --- a/drivers/gpu/drm/panel/Kconfig
 +++ b/drivers/gpu/drm/panel/Kconfig
-@@ -720,6 +720,16 @@ config DRM_PANEL_SAMSUNG_AMS639RQ08
+@@ -923,6 +923,16 @@ config DRM_PANEL_SAMSUNG_AMS639RQ08
  	  Say Y or M here if you want to enable support for the
  	  Samsung AMS639RQ08 FHD Plus (2340x1080@60Hz) CMD mode panel.
  
@@ -27,11 +27,11 @@ index 7537f91aad93..197af21ac891 100644
  	tristate "Samsung AMS427AP24 panel with S6E88A0 controller"
  	depends on GPIOLIB && OF && REGULATOR
 diff --git a/drivers/gpu/drm/panel/Makefile b/drivers/gpu/drm/panel/Makefile
-index 78860b1ac568..d1a7bd1e1954 100644
+index fc0471597..d96667f2f 100644
 --- a/drivers/gpu/drm/panel/Makefile
 +++ b/drivers/gpu/drm/panel/Makefile
-@@ -72,6 +72,7 @@ obj-$(CONFIG_DRM_PANEL_RENESAS_R69328) += panel-renesas-r69328.o
- obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
+@@ -90,6 +90,7 @@ obj-$(CONFIG_DRM_PANEL_RONBO_RB070D30) += panel-ronbo-rb070d30.o
+ obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMB655X) += panel-samsung-amb655x.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS581VF01) += panel-samsung-ams581vf01.o
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS639RQ08) += panel-samsung-ams639rq08.o
 +obj-$(CONFIG_DRM_PANEL_SAMSUNG_AMS667XX01) += panel-samsung-ams667xx01.o
@@ -40,10 +40,10 @@ index 78860b1ac568..d1a7bd1e1954 100644
  obj-$(CONFIG_DRM_PANEL_SAMSUNG_DB7430) += panel-samsung-db7430.o
 diff --git a/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c b/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c
 new file mode 100644
-index 000000000000..751ebd18aeb4
+index 000000000..10d22f9f3
 --- /dev/null
 +++ b/drivers/gpu/drm/panel/panel-samsung-ams667xx01.c
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,523 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +// Copyright (c) 2025 Vitalii Skorkin <nikroksm@mail.ru>
 +
@@ -526,7 +526,8 @@ index 000000000000..751ebd18aeb4
 +	dsi->mode_flags = ctx->desc->mode_flags;
 +
 +	dsi->dsc = ctx->desc->dsc;
-+	dsi->dsc_slice_per_pkt = 2;
++	/* slice_count is 2: send both slices per packet */
++	dsi->mode_flags |= MIPI_DSI_MODE_DSC_ALL_SLICES_IN_PKT;
 +
 +	ret = devm_mipi_dsi_attach(dev, dsi);
 +	if (ret < 0) {
@@ -567,10 +568,10 @@ index 000000000000..751ebd18aeb4
 +MODULE_DESCRIPTION("DRM driver for SAMSUNG AMS667XX01 dsi panel");
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
-index 0ed83e356c3e..696d4d4a7009 100644
+index 010e2ac5d..446b7d3e7 100644
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
-@@ -976,6 +976,20 @@ config TOUCHSCREEN_MX25
+@@ -1009,6 +1009,20 @@ config TOUCHSCREEN_MX25
  	  To compile this driver as a module, choose M here: the
  	  module will be called fsl-imx25-tcq.
  
@@ -592,10 +593,10 @@ index 0ed83e356c3e..696d4d4a7009 100644
  	tristate "Freescale MC13783 touchscreen input driver"
  	depends on MFD_MC13XXX
 diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
-index 636b2a3e6b13..e9bd9698f771 100644
+index 25f6ec0dc..0ac9ae8ee 100644
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
-@@ -60,6 +60,7 @@ obj-$(CONFIG_TOUCHSCREEN_LPC32XX)	+= lpc32xx_ts.o
+@@ -62,6 +62,7 @@ obj-$(CONFIG_TOUCHSCREEN_LPC32XX)	+= lpc32xx_ts.o
  obj-$(CONFIG_TOUCHSCREEN_MAX11801)	+= max11801_ts.o
  obj-$(CONFIG_TOUCHSCREEN_MXS_LRADC)     += mxs-lradc-ts.o
  obj-$(CONFIG_TOUCHSCREEN_MX25)		+= fsl-imx25-tcq.o
@@ -605,7 +606,7 @@ index 636b2a3e6b13..e9bd9698f771 100644
  obj-$(CONFIG_TOUCHSCREEN_MIGOR)		+= migor_ts.o
 diff --git a/drivers/input/touchscreen/ft8756.c b/drivers/input/touchscreen/ft8756.c
 new file mode 100644
-index 000000000000..a683343bce5f
+index 000000000..a683343bc
 --- /dev/null
 +++ b/drivers/input/touchscreen/ft8756.c
 @@ -0,0 +1,635 @@
@@ -1245,6 +1246,3 @@ index 000000000000..a683343bce5f
 +MODULE_AUTHOR("Nikroks <nikroksm@mail.ru>");
 +MODULE_LICENSE("GPL");
 \ No newline at end of file
--- 
-2.53.0
-
