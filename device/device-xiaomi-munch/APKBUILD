@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=4
+pkgrel=5
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -33,6 +33,8 @@ source="
 	81-libssc-xiaomi-munch.rules
 	munch-wait-accel.sh
 	phosh-wait-accel.conf
+	ucm/munch.conf
+	ucm/HiFi.conf
 "
 
 build() {
@@ -63,6 +65,15 @@ package() {
 		"$pkgdir/usr/libexec/munch-wait-accel"
 	install -Dm644 "$srcdir/phosh-wait-accel.conf" \
 		"$pkgdir/usr/lib/systemd/user/mobi.phosh.Shell.service.d/50-munch-wait-accel.conf"
+
+	# ALSA UCM: speakers (card "Xiaomi POCO F4", driver sm8250)
+	install -Dm644 "$srcdir/munch.conf" \
+		"$pkgdir/usr/share/alsa/ucm2/Xiaomi/munch/munch.conf"
+	install -Dm644 "$srcdir/HiFi.conf" \
+		"$pkgdir/usr/share/alsa/ucm2/Xiaomi/munch/HiFi.conf"
+	mkdir -p "$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250"
+	ln -s ../../Xiaomi/munch/munch.conf \
+		"$pkgdir/usr/share/alsa/ucm2/conf.d/sm8250/Xiaomi POCO F4.conf"
 }
 
 sha512sums="
@@ -75,4 +86,6 @@ c535c211a6d594605e0e2af3536e457b4b6a4b833f26efda4dbd514597d080393a621338c274173f
 d7e3fed62e01d4d312051f35a169c79fb2b94b6510dbcf878466faa27b2a393e5fc076f47b373f0aaf104df7e0405f72b5e223176463e4ee3f73b175dc62f231  81-libssc-xiaomi-munch.rules
 33b553b1722563a1afb83b5b3ee0032c48bf62b967e63b9b2af9f1d614e10edf1b9c18a93beec13b9cbfc0ef36cbc64cf72ff52ae3f7fc5636928ba1f30bf8e2  munch-wait-accel.sh
 3abe85084e47c7370e80f81092b2943acc68dd67f57ec4b03daedd13ba3b236286fa740ec62554746c48bfd98ff8a0f3ab9f8b24b3b685fb5d18d98291ca0dd4  phosh-wait-accel.conf
+110a289b51746c93cfa414ad5b70a5a4cefe4c0cc49bff1347224e4a8df894880ecbcee6ed517ec376c414f3475b27b8b5cfe87fecb3e68d1a83433b274198eb  munch.conf
+10f4bfebaf271201532c63634545b587409a10435d0eb1717bb5a9ab7705c10f930da3da99fb30b5354729247021f8aed0881e961a2aa4b0185afddd2e5531de  HiFi.conf
 "
