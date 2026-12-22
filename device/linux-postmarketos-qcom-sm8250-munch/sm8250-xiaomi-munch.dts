@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
 /*
  * Copyright (c) 2025 Vitalii Skorkin <nikroks@mainlining.org>
+ *
+ * Xiaomi POCO F4 (munch). Derived from the POCO F3 (alioth) DTS above;
+ * every munch-specific value is taken from munch's stock device tree.
+ * See docs/HARDWARE.md for each value's source.
  */
 
 /dts-v1/;
@@ -30,13 +34,13 @@
 
 / {
 
-	model = "Xiaomi POCO F3";
-	compatible = "xiaomi,alioth", "qcom,sm8250";
+	model = "Xiaomi POCO F4";
+	compatible = "xiaomi,munch", "qcom,sm8250";
 	chassis-type = "handset";
 
 	/* required for bootloader to select correct board */
 	qcom,msm-id = <QCOM_ID_SM8250 0x20001>; /* SM8250 v2.1 */
-	qcom,board-id = <44 0>;
+	qcom,board-id = <50 0>; /* stock: 0x32 */
 
 	aliases {
 		serial0 = &uart6;
@@ -50,10 +54,14 @@
 
 	battery: battery {
 		compatible = "simple-battery";
-		charge-full-design-microamp-hours = <4520000>;
-		energy-full-design-microwatt-hours = <17500000>;
+		charge-full-design-microamp-hours = <4500000>;
 		voltage-min-design-microvolt = <3400000>;
-		voltage-max-design-microvolt = <4460000>;
+		/*
+		 * Stock fv-max is 4.48 V, but only with the external charge
+		 * pumps (FFC). For PM8150B buck charging stock uses
+		 * non-fcc-fv-max = 4.45 V: stay there.
+		 */
+		voltage-max-design-microvolt = <4450000>;
 	};
 
 	gpio_keys: gpio-keys {
@@ -272,10 +280,11 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
-		vreg_l13a_3p3: ldo13 {
-			regulator-name = "vreg_l13a_3p3";
-			regulator-min-microvolt = <3304000>;
-			regulator-max-microvolt = <3304000>;
+		/* fingerprint (Goodix) vdd, TZ-owned: stock 3.0 V fixed */
+		vreg_l13a_3p0: ldo13 {
+			regulator-name = "vreg_l13a_3p0";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -379,14 +388,15 @@
 		vreg_l3c_1p2: ldo3 {
 			regulator-name = "vreg_l3c_1p2";
 			regulator-min-microvolt = <800000>;
-			regulator-max-microvolt = <1200000>;
+			regulator-max-microvolt = <1210000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/* fingerprint (FPC) vdd, TZ-owned: stock 1.8 V fixed */
 		vreg_l5c_1p8: ldo5 {
 			regulator-name = "vreg_l5c_1p8";
 			regulator-min-microvolt = <1800000>;
-			regulator-max-microvolt = <2800000>;
+			regulator-max-microvolt = <1800000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -824,23 +834,24 @@
 
 		#thermal-sensor-cells = <0>;
 
+		/* LDO voltages: stock munch PM8008 (camera rails) */
 		regulators {
 			vreg_l1p: ldo1 {
 				regulator-name = "vreg_l1p";
-				regulator-min-microvolt = <1056000>;
-				regulator-max-microvolt = <1056000>;
+				regulator-min-microvolt = <1100000>;
+				regulator-max-microvolt = <1100000>;
 			};
 
 			vreg_l2p: ldo2 {
 				regulator-name = "vreg_l2p";
-				regulator-min-microvolt = <1104000>;
-				regulator-max-microvolt = <1104000>;
+				regulator-min-microvolt = <1100000>;
+				regulator-max-microvolt = <1100000>;
 			};
 
 			vreg_l3p: ldo3 {
 				regulator-name = "vreg_l3p";
-				regulator-min-microvolt = <2704000>;
-				regulator-max-microvolt = <2704000>;
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
 			};
 
 			vreg_l4p: ldo4 {
@@ -851,8 +862,8 @@
 
 			vreg_l5p: ldo5 {
 				regulator-name = "vreg_l5p";
-				regulator-min-microvolt = <2800000>;
-				regulator-max-microvolt = <2800000>;
+				regulator-min-microvolt = <2900000>;
+				regulator-max-microvolt = <2900000>;
 			};
 
 			vreg_l6p: ldo6 {
@@ -864,7 +875,7 @@
 			vreg_l7p: ldo7 {
 				regulator-name = "vreg_l7p";
 				regulator-min-microvolt = <2800000>;
-				regulator-max-microvolt = <2900000>;
+				regulator-max-microvolt = <2850000>;
 			};
 		};
 	};
