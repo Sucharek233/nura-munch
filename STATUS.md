@@ -5,12 +5,12 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 | Milestone | Area | State |
 |---|---|---|
 | M0 | Repo scaffold, packages, CI | ✅ builds locally; CI run pending |
-| M1 | Boot with a munch-native DTS (no alioth DTS) | 🧪 image built, awaiting first boot |
-| M2 | Display (L11R panel driver) + touch | ❌ |
-| M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | ❌ |
+| M1 | Boot with a munch-native DTS (no alioth DTS) | ✅ boots; GPU, display, touch, Wi-Fi, BT, USB gadget + host |
+| M2 | Display (L11R panel driver) + touch | 🚧 works with alioth ams667/ft8756 drivers; native drivers pending |
+| M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | 🚧 fuel gauge reads; charging slow (no PD-aware input limit) |
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ❌ |
-| M5 | Haptics: AW86927 | ❌ |
-| M6 | Sensors via SLPI (munch sensor registry) | ❌ |
+| M5 | Haptics: AW86927 | 🧪 works; 170 Hz drive + feedbackd theme awaiting feel test |
+| M6 | Sensors via SLPI (munch sensor registry) | 🧪 accel/light/compass seen by hand test; packaged build untested; proximity missing |
 | M7 | Modem (SDX55) data/voice, GPS | ❌ |
 | M8 | Cameras (wide + front first) | ❌ |
 | M9 | Suspend, thermal, long soak test | ❌ |
