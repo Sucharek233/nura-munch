@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -46,6 +46,8 @@ source="
 	0001-alioth-panel-and-touchscreen-drivers.patch
 	0002-aw86927-dt-configurable-resonance.patch
 	0003-qcom-smbx-follow-tcpm-input-current-limit.patch
+	0004-drm-panel-add-xiaomi-munch-l11r-panel.patch
+	0005-input-ft8756-add-ft3658u.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -84,9 +86,11 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-7b49fe5c0816990b495d57f92e6b43367111753384b1f02d45c9b35814c87b501e096f53baac4838d2eb86aa3ada49ddd049ea8842e1c6871b0e3674c4de0782  config-postmarketos-qcom-sm8250-munch.aarch64
-0da6587adeafbe20c5f4e186e1bfd2091f24065fce407e0a54e9c76eec50f0bd4f5a5dac8a5f9af4f9ed072c37be68aeff7f41b6185dfe7d348ff2a170afdcf9  sm8250-xiaomi-munch.dts
+dad853c8eb5ddba52e7edfd1612bddaeedd37f89584bcf840c6cdb500f82c754b87d9717962c50d86b3afd6921c035447d284bdf170682f0124256e01d8760da  config-postmarketos-qcom-sm8250-munch.aarch64
+89015eca51188cce6adb6f3b8f8297da6ab029820138c470294963bb69990e9fe62535b0e5ea29a972cb1049c76f98b29a5a3a5f68b83c082881f9310d8d72e5  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
+f50f110396df6dc7d8007d9ebce88b4ae79a1d44c98d24a5119fd8f5567ff200db761f2b6c8a59bdf1267b4f57b5d341ecd952e51d439b10eee063beaecfea3c  0004-drm-panel-add-xiaomi-munch-l11r-panel.patch
+6963e5d8e730253b5e2d3680164a467f5e65a76cd13fc09a5950f9b027c00f9290ae790eeff0e8f408209465f3a48c56276115a4891fadf060d876d8614cbb2d  0005-input-ft8756-add-ft3658u.patch
 "

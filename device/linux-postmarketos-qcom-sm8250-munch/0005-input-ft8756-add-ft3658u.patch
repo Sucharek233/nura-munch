@@ -1,0 +1,30 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] Input: ft8756: add FocalTech FT3658U (POCO F4)
+
+The POCO F4 (munch) FT3658U speaks the same SPI protocol and answers
+the 0xa3/0x9f ID read with 0x5652. Add an id so the DT can name the real
+chip, and report the right input device name.
+---
+diff -ruN a/drivers/input/touchscreen/ft8756.c b/drivers/input/touchscreen/ft8756.c
+--- a/drivers/input/touchscreen/ft8756.c	2026-12-23 00:07:21.456568400 +0100
++++ b/drivers/input/touchscreen/ft8756.c	2026-12-23 00:07:21.662921100 +0100
+@@ -299,7 +299,9 @@
+ 		return -ENOMEM;
+ 
+ 	/* Set input device properties */
+-	ts->input->name = "Focaltech FT8756 Touchscreen";
++	ts->input->name = spi_get_device_id(to_spi_device(dev))->driver_data ?
++			  "FocalTech FT3658U Touchscreen" :
++			  "Focaltech FT8756 Touchscreen";
+ 	ts->input->dev.parent = dev;
+ 
+ 	/* Set absolute parameters for touch events */
+@@ -616,6 +618,8 @@
+ 
+ static const struct spi_device_id ft8756_spi_ids[] = {
+ 	{ "ft8756-spi", 0 },
++	/* POCO F4 (munch): same SPI protocol, reports chip ID 0x5652 */
++	{ "ft3658u-spi", 1 },
+ 	{ },
+ };
+ MODULE_DEVICE_TABLE(spi, ft8756_spi_ids);

@@ -6,7 +6,7 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 |---|---|---|
 | M0 | Repo scaffold, packages, CI | ✅ builds locally; CI run pending |
 | M1 | Boot with a munch-native DTS (no alioth DTS) | ✅ boots; GPU, display, touch, Wi-Fi, BT, USB gadget + host |
-| M2 | Display (L11R panel driver) + touch | 🚧 works with alioth ams667/ft8756 drivers; native drivers pending |
+| M2 | Display (L11R panel driver) + touch | 🧪 native L11R panel driver from stock sequences (0004) and FT3658U id for the touch driver (0005), awaiting test |
 | M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | 🚧 fuel gauge reads; PD negotiates 9 V/3 A but charging is still slow (~0.7 A into the battery) even with the 0003 TCPM input-limit patch; fast charge capped at 1.5 A; no charge pumps (67 W) |
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ❌ |
 | M5 | Haptics: AW86927 | ✅ 170 Hz drive + feedbackd theme, taps felt everywhere |
