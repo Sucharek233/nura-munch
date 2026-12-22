@@ -1,0 +1,106 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] power: supply: qcom_smbx: follow the TCPM input current limit
+
+BC1.2 (APSD) cannot see USB PD or Type-C Rp current, so PD chargers end
+up at the 500 mA SDP input limit. Take CURRENT_MAX from the supplier
+(the TCPM port psy, linked with "power-supplies" in DT) when it is
+higher, capped at 3 A, and re-evaluate when the supplier changes.
+---
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -368,6 +368,8 @@
+ #define CDP_CURRENT_UA					1500000
+ #define DCP_CURRENT_UA					1500000
+ #define CURRENT_MAX_UA					DCP_CURRENT_UA
++/* Upper bound for an input limit advertised by Type-C / USB PD (TCPM) */
++#define TYPEC_ICL_MAX_UA				3000000
+ 
+ /* PMI8998 registers represent current in increments of 1/40th of an amp. */
+ #define SMB2_CURRENT_STEP_UA				25000
+@@ -446,6 +448,7 @@
+ 	struct iio_channel *usb_in_v_chan;
+ 
+ 	struct power_supply *chg_psy;
++	bool ext_power_ready;
+ 	bool mipps_enable;
+ };
+ 
+@@ -672,6 +675,7 @@
+ static void smb_status_change_work(struct work_struct *work)
+ {
+ 	unsigned int charger_type, current_ua;
++	union power_supply_propval pval;
+ 	int usb_online = 0;
+ 	int count, rc;
+ 	struct smb_chip *chip;
+@@ -701,7 +705,8 @@
+ 		schedule_delayed_work(&chip->status_change_work,
+ 				      msecs_to_jiffies(1000));
+ 		dev_dbg(chip->dev, "get charger type failed, rerun apsd\n");
+-		return;
++		/* Still honour a Type-C / PD limit while BC1.2 is pending */
++		charger_type = POWER_SUPPLY_USB_TYPE_UNKNOWN;
+ 	}
+ 
+ 	switch (charger_type) {
+@@ -717,10 +722,40 @@
+ 		break;
+ 	}
+ 
++	/*
++	 * BC1.2 detection cannot see USB PD or Type-C Rp current: a PD charger
++	 * usually looks like SDP and would be held at 500 mA. Use the limit the
++	 * TCPM port negotiated (our "power-supplies" supplier) when it is higher.
++	 */
++	if (!power_supply_get_property_from_supplier(chip->chg_psy,
++						     POWER_SUPPLY_PROP_CURRENT_MAX,
++						     &pval) &&
++	    pval.intval > (int)current_ua)
++		current_ua = min_t(unsigned int, pval.intval, TYPEC_ICL_MAX_UA);
++
++	dev_dbg(chip->dev, "input current limit %u uA\n", current_ua);
+ 	smb_set_current_limit(chip, current_ua);
+ 	power_supply_changed(chip->chg_psy);
+ }
+ 
++static void smb_external_power_changed(struct power_supply *psy)
++{
++	struct smb_chip *chip = power_supply_get_drvdata(psy);
++
++	if (!READ_ONCE(chip->ext_power_ready))
++		return;
++
++	mod_delayed_work(system_dfl_wq, &chip->status_change_work,
++			 msecs_to_jiffies(100));
++}
++
++static void smb_disable_ext_power(void *data)
++{
++	struct smb_chip *chip = data;
++
++	WRITE_ONCE(chip->ext_power_ready, false);
++}
++
+ static int smb_get_iio_chan(struct smb_chip *chip, struct iio_channel *chan,
+ 			     int *val)
+ {
+@@ -1106,6 +1141,7 @@
+ 	.get_property = smb_get_property,
+ 	.set_property = smb_set_property,
+ 	.property_is_writeable = smb_property_is_writable,
++	.external_power_changed = smb_external_power_changed,
+ 	.init = smb_power_supply_init,
+ };
+ 
+@@ -1496,6 +1532,11 @@
+ 		return dev_err_probe(chip->dev, rc,
+ 				     "Failed to init status change work\n");
+ 
++	WRITE_ONCE(chip->ext_power_ready, true);
++	rc = devm_add_action_or_reset(chip->dev, smb_disable_ext_power, chip);
++	if (rc < 0)
++		return rc;
++
+ 	rc = smb_init_irq(chip, &irq, "bat-ov", smb_handle_batt_overvoltage);
+ 	if (rc < 0)
+ 		return rc;

@@ -8,7 +8,7 @@ deviceinfo_manufacturer="Xiaomi"
 deviceinfo_codename="xiaomi-munch"
 deviceinfo_year="2022"
 deviceinfo_arch="aarch64"
-deviceinfo_flash_kernel_on_update="true"
+deviceinfo_flash_kernel_on_update="false"
 
 # Device related
 deviceinfo_drm="true"

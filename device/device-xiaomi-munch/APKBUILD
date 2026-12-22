@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=2
+pkgrel=3
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -30,6 +30,7 @@ source="
 	munch-sensors-registry.service
 	munch-sensors-registry.sh
 	feedbackd-theme.json
+	81-libssc-xiaomi-munch.rules
 "
 
 build() {
@@ -50,13 +51,18 @@ package() {
 	# feedbackd: longer, stronger taps for the 170 Hz LRA
 	install -Dm644 "$srcdir/feedbackd-theme.json" \
 		"$pkgdir/usr/share/feedbackd/themes/xiaomi,munch.json"
+
+	# iio-sensor-proxy: accelerometer orientation
+	install -Dm644 "$srcdir/81-libssc-xiaomi-munch.rules" -t \
+		"$pkgdir/usr/lib/udev/rules.d"
 }
 
 sha512sums="
-34a76b42d7619d8008cc22611018f8d84431df14177ef02d814898fafa019137efe3acade9ce3835e801e8e32b303265876030172f332527576a8a0bf7fe5e40  deviceinfo
+a8e310eb6d30655073c707650fe8006fb47d03262f771323e3898ff1d2026ca945d00d7c32e382cd471f0d21856613d5ee60b53c87343e12179206acabea8da3  deviceinfo
 c535c211a6d594605e0e2af3536e457b4b6a4b833f26efda4dbd514597d080393a621338c274173f4633eadefc0c2ae830f7ceaa4cbe56a1e6715ff825af18f1  modules-initfs
 8337e611d25e310773a2183e5af56168ec29b09e01a2a3e09c0315b06b8b2a731b218710c4e6ba2c1d6d77a7d28aaf36b14ac29deccb3d78d58b864450804545  80-device-xiaomi-munch.preset
 484633681cf20c90a8b5ecc1912981a763c09b166be099800d71e62d7298fd59df598f37aa0b42c06f9265308f26e7cbb464be890739b78dee01504e935809c7  munch-sensors-registry.service
 2e2d8fe930a3b4071d7a190f883b525386c0016de67c05257113711e9a49a643d7bc308d66db91c60386d21287ddf03644c6aefbe910592edd45a3baeea3f71b  munch-sensors-registry.sh
 18dfa9c60fdc8f2f13af9a0754a491f52e99042c43d371365c7b09b47e6bbcf27256f726ea1d71a113f1ccb506f9fc7e0d643614b99a727a9fdf7e1a2145aec5  feedbackd-theme.json
+447d40bd5b539a6464a7eb2a0b24ec316e66885bdcf876e7c53ed5ee0fa7bb2b165f65eba391afee4a47c3ce82b0ac7b57df95ce1846d12602b9955a90f2d715  81-libssc-xiaomi-munch.rules
 "

@@ -823,6 +823,8 @@
 &pm8150b_charger {
 	status = "okay";
 	monitored-battery = <&battery>;
+	/* TCPM port psy: lets the charger follow the PD / Type-C current */
+	power-supplies = <&pm8150b_typec>;
 };
 
 &pm8150l_flash {
