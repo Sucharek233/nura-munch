@@ -44,10 +44,19 @@ jobs:
           path: out/*
           retention-days: 30
 
+      # upload-artifact rejects paths containing "..", so copy the log into
+      # the workspace first.
+      - name: Collect pmbootstrap log on failure
+        if: failure()
+        run: |
+          mkdir -p failure-log
+          sudo cp "$NM_HOME/work/log.txt" failure-log/log.txt || true
+          sudo chmod 644 failure-log/log.txt || true
+
       - name: Upload pmbootstrap log on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: pmbootstrap-log
-          path: ${{ env.NM_HOME }}/work/log.txt
+          path: failure-log/log.txt
           if-no-files-found: warn
