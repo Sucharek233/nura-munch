@@ -1,0 +1,88 @@
+# Reference: <https://postmarketos.org/vendorkernel>
+# Kernel config based on: pmaports-alioth (kernel-7.3.0), adapted for munch
+
+_flavor="postmarketos-qcom-sm8250-munch"
+pkgname=linux-$_flavor
+pkgver=7.3.0
+pkgrel=0
+pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
+arch="aarch64"
+_carch="arm64"
+_tag="sm8250-$pkgver"
+url="https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/tree/$_tag"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps
+	pmb:cross-native
+	pmb:kconfigcheck-nftables
+	pmb:kconfigcheck-community
+"
+makedepends="
+	bash
+	bison
+	clang
+	clang-libclang
+	diffutils
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	lld
+	llvm
+	openssl-dev
+	pahole
+	perl
+	postmarketos-installkernel
+	python3
+	sed
+	zstd
+"
+
+# The munch DTS is kept as a plain file (not a patch) so its git history
+# stays readable; prepare() drops it into the tree.
+source="
+	linux-postmarketos-qcom-sm8250-$_tag.tar.gz::https://gitlab.postmarketos.org/soc/qualcomm-sm8250/linux/-/archive/$_tag/linux-$_tag.tar.gz
+	config-$_flavor.$arch
+	sm8250-xiaomi-munch.dts
+	0001-alioth-panel-and-touchscreen-drivers.patch
+"
+builddir="$srcdir/linux-$_tag"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/sm8250-xiaomi-munch.dts" arch/arm64/boot/dts/qcom/
+	echo 'dtb-$(CONFIG_ARCH_QCOM) += sm8250-xiaomi-munch.dtb' \
+		>> arch/arm64/boot/dts/qcom/Makefile
+	cp "$srcdir/config-$_flavor.$arch" .config
+}
+
+build() {
+	unset LDFLAGS
+	make ARCH="$_carch" LLVM=1 Image.gz modules dtbs \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor"
+}
+
+package() {
+	mkdir -p "$pkgdir"/boot
+
+	install -Dm644 "$builddir/arch/$_carch/boot/Image.gz" \
+		"$pkgdir/boot/vmlinuz"
+
+	make modules_install dtbs_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_PATH="$pkgdir"/boot/ \
+		INSTALL_MOD_PATH="$pkgdir" \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir/boot/dtbs"
+	rm -f "$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+}
+
+sha512sums="
+a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
+7b49fe5c0816990b495d57f92e6b43367111753384b1f02d45c9b35814c87b501e096f53baac4838d2eb86aa3ada49ddd049ea8842e1c6871b0e3674c4de0782  config-postmarketos-qcom-sm8250-munch.aarch64
+9458319d15c664fe76d02ad7d79a0b1382f8f0d1601e4e4b247e5f781c5f56dd579f4c85e1a5b18c0ff8dc6e4c266a1972ae9e729e81526cc20a10806106c17c  sm8250-xiaomi-munch.dts
+d0221b0059fd33177e55997e96ab54f9ddb32fe6725a451975d0874242dc8734e1e50d584f89b6fc964e2561e234ea437cd1ea3fafffb0f875630acb4052461f  0001-alioth-panel-and-touchscreen-drivers.patch
+"
