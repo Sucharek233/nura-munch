@@ -1,0 +1,10 @@
+# build outputs
+out/
+*.img
+*.dtb
+*.apk
+# local scratch
+*.bak
+*.orig
+*.rej
+.vscode/

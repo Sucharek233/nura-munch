@@ -1,0 +1,9 @@
+# APKBUILD sha512sums are computed over exact bytes: never let git
+# rewrite line endings on checkout (the repo is edited from Windows).
+* text=auto eol=lf
+*.img binary
+*.bin binary
+*.mbn binary
+*.dtb binary
+*.cnt binary
+*.tar.gz binary
