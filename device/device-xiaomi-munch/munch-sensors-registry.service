@@ -1,0 +1,11 @@
+[Unit]
+Description=Copy sensor calibration from the persist partition (read-only)
+Before=hexagonrpcd-sdsp.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/munch-sensors-registry
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

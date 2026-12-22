@@ -1,0 +1,2 @@
+enable munch-sensors-registry.service
+enable hexagonrpcd-sdsp.service

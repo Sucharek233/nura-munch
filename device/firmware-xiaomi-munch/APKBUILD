@@ -2,14 +2,14 @@
 # Files and provenance: https://github.com/Sucharek233/nura-munch-firmware
 pkgname=firmware-xiaomi-munch
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="Firmware for Xiaomi POCO F4"
 url="https://github.com/Sucharek233/nura-munch-firmware"
 arch="aarch64"
 license="proprietary"
 options="!strip !check !archcheck !tracedeps textrels pmb:cross-native"
 
-_commit="6c5c188d7e7546bd3849cfd979ef5ecad506046e"
+_commit="e4ec1c42647ed726d68b3e35ad1972f02421042c"
 source="
 	$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
 	30-initramfs-firmware.files
@@ -19,12 +19,19 @@ builddir="$srcdir/nura-munch-firmware-$_commit"
 package() {
 	mkdir -p "$pkgdir"
 	cp -a "$builddir/lib" "$pkgdir/"
-	find "$pkgdir/lib" -type f -exec chmod 644 {} +
+	cp -a "$builddir/usr" "$pkgdir/"
+	find "$pkgdir/lib" "$pkgdir/usr" -type f -exec chmod 644 {} +
+
+	# Sensor registry = per-phone factory calibration: not shipped, but
+	# copied at boot from the phone's own persist partition into /var/lib
+	# by munch-sensors-registry.service (device package).
+	ln -s /var/lib/munch-sensors/registry \
+		"$pkgdir/usr/share/qcom/sm8250/Xiaomi/munch/sensors/registry"
 	install -Dm644 "$srcdir/30-initramfs-firmware.files" -t \
 		"$pkgdir/usr/share/mkinitfs/files"
 }
 
 sha512sums="
-e364e27d18d6ee1ab1b9d76ea0997e55b1a9ab910fdb1f916476e71b8c0fb6a4bf27077d6a1f5cadbc3703cb82882ec73897ad7c07d2c875c736371d5aeb9586  firmware-xiaomi-munch-6c5c188d7e7546bd3849cfd979ef5ecad506046e.tar.gz
+608df71d4004f14de02d43e95ead820e0fe13965bbd98f16a4894eaca1aa892ae40446a89b89bd767508990e8b0ff6d01cef6eb84125f3c8dcaadd5c332cc9a4  firmware-xiaomi-munch-e4ec1c42647ed726d68b3e35ad1972f02421042c.tar.gz
 44716e36ee77e0f0696ec3d91faf25249f20e0cb4b3533a74a90b0ce09afa74071ca6dd791d23c4477295e43d4cd802e6e14e29fdc19bef5c71f9e816f3a329d  30-initramfs-firmware.files
 "
