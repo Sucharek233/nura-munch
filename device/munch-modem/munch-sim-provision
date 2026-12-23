@@ -68,6 +68,7 @@ power_cycle_slot () {
 # application stuck in 'detected' while libqmi reports a nonsensical "could not
 # power off SIM".  Read the id out of the card status, per slot.
 n=0
+cards=()
 changed=1
 # With two cards, go on using the one that was selected before the shutdown
 # ('down' saves it).
@@ -78,6 +79,7 @@ for slot in "${slots[@]}"; do
     aid=$(slot_aid "$slot")
     [ -n "$aid" ] || { log "slot $slot: no usim application"; continue; }
     n=$((n + 1))
+    cards+=("$slot")
     [ -n "$(sim_ready "$slot")" ] && { log "slot $slot: already ready"; continue; }
     case $n in
         1) type=primary-gw-provisioning ;;
@@ -92,17 +94,25 @@ done
 
 [ "$n" -gt 0 ] || log "no SIM found in either slot"
 
-# Both cards may already be up, but the other way around.
-current=$(qmicli -d $DEV --uim-get-card-status 2>/dev/null |
-    sed -n "s/.*ary GW:.*slot '\([0-9]*\)'.*/\1/p" | paste -sd' ')
-if [ "$n" -eq 2 ] && [ -n "$current" ] && [ "$current" != "${slots[*]}" ]; then
-    log "primary and secondary slot: ${slots[*]} instead of $current"
+# The cards may already be up, but not as the subscriptions we want: the other
+# way around, or a single card in slot 2 that is only the secondary one or none
+# at all. ModemManager uses the primary one and reports "sim-missing" without.
+status=$(qmicli -d $DEV --uim-get-card-status 2>/dev/null)
+session () {
+    local slot
+    slot=$(sed -n "s/.*$1 GW:.*slot '\([0-9]*\)'.*/\1/p" <<< "$status")
+    echo "${slot:--}"
+}
+current="$(session Primary) $(session Secondary)"
+wanted="${cards[0]:--} ${cards[1]:--}"
+if [ "$n" -gt 0 ] && grep -q "Primary GW:" <<< "$status" && [ "$current" != "$wanted" ]; then
+    log "primary and secondary slot: $wanted instead of $current"
     for type in primary secondary; do
         qmicli -d $DEV --uim-change-provisioning-session=\
 "session-type=$type-gw-provisioning,activate=no" >> "$LOG" 2>&1
     done
     type=primary
-    for slot in "${slots[@]}"; do
+    for slot in "${cards[@]}"; do
         qmicli -d $DEV --uim-change-provisioning-session=\
 "session-type=$type-gw-provisioning,activate=yes,slot=$slot,aid=$(slot_aid "$slot")" >> "$LOG" 2>&1
         type=secondary

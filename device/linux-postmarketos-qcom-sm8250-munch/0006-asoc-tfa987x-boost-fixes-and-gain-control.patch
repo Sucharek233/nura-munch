@@ -6,23 +6,27 @@ Subject: [PATCH] ASoC: tfa987x: fix boost setup, add TDM gain control
 - Leave the DC-DC converter off when no boost property is given.
 - Write the TFA9873/4 second boost voltage to DCDC_CTRL6, not CTRL0.
 - Expose the TDM speaker gain, which differs for speaker and handset.
+- Expose the amplifier's own gain, the volume control of calls: linear, 0 is
+  about 38 dB below the default of 182 (measured).
 ---
 diff -ruN a/sound/soc/codecs/tfa987x.c b/sound/soc/codecs/tfa987x.c
 --- a/sound/soc/codecs/tfa987x.c	2026-12-23 01:34:07.552520583 +0100
 +++ b/sound/soc/codecs/tfa987x.c	2026-12-23 01:34:07.572520428 +0100
-@@ -99,6 +99,11 @@
+@@ -99,6 +99,13 @@
  	return 0;
  }
  
 +static const struct snd_kcontrol_new tfa987x_controls[] = {
 +	/* Raw TDMSPKG field; vendor configurations set it per use case */
 +	SOC_SINGLE("TDM Gain", TFA987X_TDM_CFG8, 6, 15, 0),
++	/* The chip's default is the maximum here */
++	SOC_SINGLE("Amp Gain", TFA987X_AMP_CFG, 5, 182, 0),
 +};
 +
  static const struct snd_soc_dapm_widget tfa987x_dapm_widgets[] = {
  	SND_SOC_DAPM_OUTPUT("Speaker"),
  	SND_SOC_DAPM_OUT_DRV_E("PWUP", TFA987X_SYS_CTRL0, 0, 1, NULL, 0, NULL, 0),
-@@ -110,6 +115,8 @@
+@@ -110,6 +117,8 @@
  };
  
  static const struct snd_soc_component_driver tfa987x_component = {
@@ -31,7 +35,7 @@ diff -ruN a/sound/soc/codecs/tfa987x.c b/sound/soc/codecs/tfa987x.c
  	.dapm_widgets		= tfa987x_dapm_widgets,
  	.num_dapm_widgets	= ARRAY_SIZE(tfa987x_dapm_widgets),
  	.dapm_routes		= tfa987x_dapm_routes,
-@@ -145,7 +152,8 @@
+@@ -145,7 +154,8 @@
  
  static bool tfa987x_setup_dcdc(struct device *dev, struct regmap *rmap, u16 rev)
  {
@@ -41,7 +45,7 @@ diff -ruN a/sound/soc/codecs/tfa987x.c b/sound/soc/codecs/tfa987x.c
  	int i;
  	u32 *dest[] = { &mcc, &dcvof, &dcvos, &dctrip, &dctrip2 };
  	const char *props[] = { "max-coil-current",
-@@ -157,8 +165,14 @@
+@@ -157,8 +167,14 @@
  		ret = of_property_read_u32(dev->of_node, props[i], dest[i]);
  		if (ret < 0 && ret != -EINVAL)
  			return false;
@@ -56,7 +60,7 @@ diff -ruN a/sound/soc/codecs/tfa987x.c b/sound/soc/codecs/tfa987x.c
  	if (!FIELD_FIT(TFA987X_DCDC_CTRL0_MCC_MSK, mcc) ||
  	    !FIELD_FIT(TFA987X_DCDC_CTRL4_DCTRIP_MSK, dctrip) ||
  	    !FIELD_FIT(TFA987X_DCDC_CTRL5_DCTRIP2_MSK, dctrip2))
-@@ -191,7 +205,7 @@
+@@ -191,7 +207,7 @@
  					FIELD_PREP(TFA9874_DCDC_CTRL6_DCVOF_MSK, dcvof));
  
  		if (dcvos)

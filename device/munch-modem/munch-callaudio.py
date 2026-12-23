@@ -30,8 +30,10 @@ PCM = ["--raw", "--rate=48000", "--channels=2", "--format=s16le",
        "--client-name=Phone call"]
 RETRIES = 5
 
-# PulseAudio's volume doesn't reach the call, so the DSP gets its own: down to
-# this many dB at the lowest step, silent at zero
+# PulseAudio's volume doesn't reach the call and the DSP ignores its own, which
+# leaves the gain of the amplifiers (linear). Down to this many dB at the lowest
+# step of the slider.
+AMP_GAIN = 182
 RANGE_DB = 30
 # The loudspeakers distort at full level, there is no speaker protection
 SPEAKER_DB = -5
@@ -45,7 +47,9 @@ class CallAudio:
         self.calls = {}         # path: state
         self.streams = []
         self.watch = None
-        self.volume = None
+        self.gain = None
+        # an earlier run may not have got to it
+        self.set_gain(AMP_GAIN)
         self.on = False
         self.muted = False
         self.retry = 0
@@ -147,14 +151,25 @@ class CallAudio:
             log.debug("no volume: %r", e)
             return
         if sink["mute"] or level <= 0:
-            volume = 0
+            gain = 0
         else:
             db = RANGE_DB * (min(level, 1) - 1)
             if "Speaker" in sink["name"]:
                 db += SPEAKER_DB
-            volume = round(1000 * 10 ** (db / 20))
-        if volume != self.volume and self.write("volume", volume):
-            self.volume = volume
+            gain = max(1, round(AMP_GAIN * 10 ** (db / 20)))
+        self.set_gain(gain)
+
+    def set_gain(self, gain):
+        if gain == self.gain:
+            return
+        try:
+            for amp in ("Top", "Bottom"):
+                subprocess.run(["amixer", "-q", "-c", "0", "cset",
+                                f"name={amp} Speaker Amp Gain", str(gain)],
+                               check=True, timeout=5)
+            self.gain = gain
+        except (OSError, subprocess.SubprocessError) as e:
+            log.error("gain %d: %s", gain, e)
 
     def watch_volume(self):
         self.watch = subprocess.Popen(["pactl", "subscribe"],
@@ -232,6 +247,7 @@ class CallAudio:
             log.info("call audio off")
             self.on = False
         self.close_streams()
+        self.set_gain(AMP_GAIN)
 
     def wanted(self):
         return any(s in WITH_SOUND for s in self.calls.values())
