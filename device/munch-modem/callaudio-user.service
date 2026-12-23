@@ -1,0 +1,9 @@
+[Unit]
+Description=Sound of phone calls
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/munch-modem/callaudio
+Restart=on-failure
+RestartSec=5

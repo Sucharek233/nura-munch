@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=14
+pkgrel=15
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -100,5 +100,5 @@ f50f110396df6dc7d8007d9ebce88b4ae79a1d44c98d24a5119fd8f5567ff200db761f2b6c8a59bd
 eb59b184ff252cf142260a75c128de54c9ff5064c9b3aeaeccc0259837eeb298c6099481877544f4ec2b911c5feb7824b290beb9dba5760e7c530092f45f9f35  0006-asoc-tfa987x-boost-fixes-and-gain-control.patch
 3796849a37fa2e5ab616548425d8aedd74364dc4018d132fada19701d7288a2baf6e5d800d383ce08daac4fb5178c135f2869e8b8e9a97d66d8e88d3232f136d  0007-mhi-flashless-sdx55-modem.patch
 214a24428c681c7ea41afe615f47a3df55785e40f33629b2d7ff65889f01d774640eaf29d25d227f319146232f3aecc3b2dfedd798f022e73ce6916c5e2098fd  0008-misc-fastrpc-freeze-in-place.patch
-55fd46713d77bc3b9cc52610c626760bf79aef73ea45d1771cd431908020ed5d3e9dc63a3ffb69531e7dc85e5069528fcfa0c15156d9b0b69cccbac1362f9631  0009-call-audio-mhi-satellite-q6voice.patch
+67f1d95068de4e7b9b8838ce7185598ff183412b94917c58f184dda11812fef5a71b825fb087bf66646c5b7d55e774d74a44da6cd568e3072195b55d167af52f  0009-call-audio-mhi-satellite-q6voice.patch
 "

@@ -1,0 +1,166 @@
+Subject: [PATCH] pulse: change the profile when the sink lacks the port
+
+PulseAudio 17 splits outputs that exclude each other, such as the speaker and
+the earpiece on one PCM, into separate profiles. The sink then has a single
+port and the speaker button of a call did nothing.
+---
+diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
+--- a/src/cad-pulse.c	2026-12-23 23:10:43.679590800 +0100
++++ b/src/cad-pulse.c	2026-12-23 23:11:19.995831200 +0100
+@@ -971,6 +971,111 @@
+     }
+ }
+ 
++/*
++ * PulseAudio 17 and later put ports that can't be used together in a profile
++ * each, so the sink may only have the port in use. Change the profile when it
++ * lacks the one we need, and the sink's port otherwise.
++ */
++static void set_output_profile(pa_context *ctx, const pa_card_info *info, int eol, void *data)
++{
++    CadPulseOperation *operation = data;
++    CadPulse *self;
++    const pa_card_profile_info2 *active, *target = NULL;
++    const pa_card_port_info *port = NULL;
++    gboolean want_speaker, not_speaker;
++    pa_operation *op = NULL;
++    gsize verb_len;
++    guint i, j;
++
++    if (eol != 0)
++        return;
++
++    self = operation->pulse;
++
++    if (!info || !info->active_profile2) {
++        g_critical("PA returned no usable card info (eol=%d)", eol);
++        operation_complete_cb(ctx, 0, operation);
++        return;
++    }
++
++    if (operation->op->type == CAD_OPERATION_SELECT_MODE) {
++        want_speaker = FALSE;
++        not_speaker = operation->value == CALL_AUDIO_MODE_CALL;
++    } else {
++        want_speaker = !!operation->value;
++        not_speaker = !want_speaker;
++    }
++
++    active = info->active_profile2;
++    /* profiles are called "<verb>" or "<verb> (<device>, ...)" */
++    verb_len = strcspn(active->name, "(");
++
++    for (i = 0; i < info->n_ports; i++) {
++        const pa_card_port_info *p = info->ports[i];
++        gboolean is_speaker = p->type == PA_DEVICE_PORT_TYPE_SPEAKER;
++        gboolean usable = FALSE;
++
++        if (!(p->direction & PA_DIRECTION_OUTPUT) ||
++            p->available == PA_PORT_AVAILABLE_NO ||
++            (want_speaker && !is_speaker) || (not_speaker && is_speaker))
++            continue;
++
++        for (j = 0; j < p->n_profiles && !usable; j++)
++            usable = strcspn(p->profiles2[j]->name, "(") == verb_len &&
++                     strncmp(p->profiles2[j]->name, active->name, verb_len) == 0;
++
++        if (usable && (!port || p->priority > port->priority))
++            port = p;
++    }
++
++    for (j = 0; port && j < port->n_profiles; j++) {
++        const pa_card_profile_info2 *profile = port->profiles2[j];
++        gboolean keeps_inputs = TRUE;
++
++        if (profile == active || g_strcmp0(profile->name, active->name) == 0) {
++            /* already there, only the sink's port may need to change */
++            target = NULL;
++            break;
++        }
++
++        if (!profile->available || strcspn(profile->name, "(") != verb_len ||
++            strncmp(profile->name, active->name, verb_len) != 0)
++            continue;
++
++        /* don't change the microphone along with it */
++        for (i = 0; i < info->n_ports && keeps_inputs; i++) {
++            const pa_card_port_info *p = info->ports[i];
++            gboolean before = FALSE, after = FALSE;
++            guint k;
++
++            if (!(p->direction & PA_DIRECTION_INPUT))
++                continue;
++            for (k = 0; k < p->n_profiles; k++) {
++                before |= g_strcmp0(p->profiles2[k]->name, active->name) == 0;
++                after |= g_strcmp0(p->profiles2[k]->name, profile->name) == 0;
++            }
++            keeps_inputs = before == after;
++        }
++
++        if (keeps_inputs && (!target || profile->priority > target->priority))
++            target = profile;
++    }
++
++    if (target) {
++        g_debug("switching to profile '%s' for port '%s'", target->name, port->name);
++        op = pa_context_set_card_profile_by_index(ctx, self->card_id, target->name,
++                                                  operation_complete_cb, operation);
++    } else if (self->sink_id >= 0) {
++        op = pa_context_get_sink_info_by_index(ctx, self->sink_id,
++                                               set_output_port, operation);
++    }
++
++    if (op)
++        pa_operation_unref(op);
++    else
++        operation_complete_cb(ctx, 0, operation);
++}
++
+ /**
+  * cad_pulse_select_mode:
+  * @mode:
+@@ -1026,15 +1131,15 @@
+                                                operation->pulse->card_id,
+                                                set_card_profile, operation);
+     } else {
+-        if (operation->pulse->sink_id < 0) {
+-            g_warning("card has no voice profile and no usable sink");
++        if (operation->pulse->card_id < 0) {
++            g_warning("no usable card");
+             goto error;
+         }
+-        g_debug("card doesn't have voice profile, switching output port");
++        g_debug("card doesn't have voice profile, switching output");
+ 
+-        op = pa_context_get_sink_info_by_index(operation->pulse->ctx,
+-                                               operation->pulse->sink_id,
+-                                               set_output_port, operation);
++        op = pa_context_get_card_info_by_index(operation->pulse->ctx,
++                                               operation->pulse->card_id,
++                                               set_output_profile, operation);
+     }
+ 
+     if (op)
+@@ -1069,17 +1174,17 @@
+ 
+     operation->pulse = cad_pulse_get_default();
+ 
+-    if (operation->pulse->sink_id < 0) {
+-        g_warning("card has no usable sink");
++    if (operation->pulse->card_id < 0) {
++        g_warning("no usable card");
+         goto error;
+     }
+ 
+     operation->op = cad_op;
+     operation->value = (guint)enable;
+ 
+-    op = pa_context_get_sink_info_by_index(operation->pulse->ctx,
+-                                           operation->pulse->sink_id,
+-                                           set_output_port, operation);
++    op = pa_context_get_card_info_by_index(operation->pulse->ctx,
++                                           operation->pulse->card_id,
++                                           set_output_profile, operation);
+     if (op)
+         pa_operation_unref(op);
+ 

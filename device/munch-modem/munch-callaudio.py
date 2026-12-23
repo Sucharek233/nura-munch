@@ -1,0 +1,192 @@
+#!/usr/bin/python3
+"""Turn the sound of phone calls on and off.
+
+The audio DSP and the modem exchange the speech themselves, the kernel's
+q6voice driver only has to be told when. The DSP uses the speaker and
+microphone ports as they are, so keep both open during a call. Runs in the
+user's session because PulseAudio does.
+"""
+import glob
+import logging
+import subprocess
+
+from gi.repository import Gio, GLib
+
+MM = "org.freedesktop.ModemManager1"
+VOICE = MM + ".Modem.Voice"
+CALL = MM + ".Call"
+CAD = "org.mobian_project.CallAudio"
+CAD_PATH = "/org/mobian_project/CallAudio"
+
+# MMCallState: dialing, ringing out (the network's tone), active, held.
+# An incoming call only gets sound once it is answered.
+WITH_SOUND = (1, 2, 4, 5)
+STAGE_READY, STAGE_CALL = 1, 3
+PCM = ["--raw", "--rate=48000", "--channels=2", "--format=s16le",
+       "--client-name=Phone call"]
+RETRIES = 5
+
+log = logging.getLogger("callaudio")
+
+
+class CallAudio:
+    def __init__(self):
+        self.calls = {}         # path: state
+        self.streams = []
+        self.on = False
+        self.muted = False
+        self.retry = 0
+        self.tries = 0
+
+        self.system = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        self.session = Gio.bus_get_sync(Gio.BusType.SESSION)
+        none = Gio.DBusSignalFlags.NONE
+        for iface, member in ((VOICE, "CallAdded"), (VOICE, "CallDeleted"),
+                              (CALL, "StateChanged")):
+            self.system.signal_subscribe(MM, iface, member, None, None, none,
+                                         self.on_signal)
+        Gio.bus_watch_name_on_connection(
+            self.system, MM, Gio.BusNameWatcherFlags.NONE,
+            lambda *_: self.find_calls(), lambda *_: self.modem_gone())
+        self.session.signal_subscribe(
+            CAD, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+            CAD_PATH, None, none, self.on_callaudiod)
+
+    # ModemManager
+
+    def get(self, path, iface, prop):
+        return self.system.call_sync(
+            MM, path, "org.freedesktop.DBus.Properties", "Get",
+            GLib.Variant("(ss)", (iface, prop)), None,
+            Gio.DBusCallFlags.NO_AUTO_START, 5000, None).unpack()[0]
+
+    def add_call(self, path):
+        try:
+            self.calls[path] = self.get(path, CALL, "State")
+        except GLib.Error as e:
+            log.warning("no state of a call: %s", e.message)
+
+    def find_calls(self):
+        """there may be a call already when we start"""
+        try:
+            objects = self.system.call_sync(
+                MM, "/org/freedesktop/ModemManager1",
+                "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                None, None, Gio.DBusCallFlags.NO_AUTO_START, 5000,
+                None).unpack()[0]
+        except GLib.Error as e:
+            log.warning("no modems: %s", e.message)
+            return
+        self.calls = {}
+        for ifaces in objects.values():
+            for path in ifaces.get(VOICE, {}).get("Calls", []):
+                self.add_call(path)
+        self.update()
+
+    def modem_gone(self):
+        self.calls = {}
+        self.update()
+
+    def on_signal(self, _con, _sender, path, _iface, member, args):
+        args = args.unpack()
+        if member == "CallAdded":
+            self.add_call(args[0])
+        elif member == "CallDeleted":
+            self.calls.pop(args[0], None)
+        else:
+            self.calls[path] = args[1]
+        self.update()
+
+    # callaudiod: the mute button only reaches PulseAudio's side of the mic
+
+    def on_callaudiod(self, _con, _sender, _path, _iface, _signal, args):
+        changed = args.unpack()[1]
+        if "MicState" in changed:
+            self.muted = changed["MicState"] == 0
+            if self.on:
+                self.write("mute", int(self.muted))
+
+    # the sound
+
+    def write(self, name, value):
+        paths = glob.glob("/sys/bus/platform/drivers/q6voice/*voice*/" + name)
+        try:
+            if not paths:
+                raise OSError("the kernel has no call audio")
+            with open(paths[0], "w") as f:
+                f.write(str(value))
+            return True
+        except OSError as e:
+            log.error("%s %s: %s", name, value, e)
+            return False
+
+    def open_streams(self):
+        for cmd, out in (("pacat", None), ("parec", subprocess.DEVNULL)):
+            self.streams.append(subprocess.Popen(
+                [cmd, *PCM, "--stream-name=" + cmd] +
+                (["/dev/zero"] if cmd == "pacat" else []), stdout=out))
+
+    def close_streams(self):
+        for p in self.streams:
+            p.terminate()
+            p.wait()
+        self.streams = []
+
+    def streams_alive(self):
+        return self.streams and all(p.poll() is None for p in self.streams)
+
+    def start(self):
+        self.retry = 0
+        if self.on:
+            return False
+        if not self.streams_alive():
+            self.close_streams()
+            self.open_streams()
+        self.tries += 1
+        # the ports take a moment to run, the DSP refuses until then
+        GLib.timeout_add(400, self.start_dsp)
+        return False
+
+    def start_dsp(self):
+        if not self.wanted() or self.on:
+            return False
+        if self.write("stage", STAGE_CALL):
+            log.info("call audio on")
+            self.on = True
+            if self.muted:
+                self.write("mute", 1)
+        elif self.tries < RETRIES:
+            self.write("stage", STAGE_READY)
+            self.retry = GLib.timeout_add(1000, self.start)
+        return False
+
+    def stop(self):
+        if self.retry:
+            GLib.source_remove(self.retry)
+            self.retry = 0
+        self.tries = 0
+        if self.on:
+            self.write("stage", STAGE_READY)
+            log.info("call audio off")
+            self.on = False
+        self.close_streams()
+
+    def wanted(self):
+        return any(s in WITH_SOUND for s in self.calls.values())
+
+    def update(self):
+        if not self.wanted():
+            self.stop()
+        elif not self.on and not self.tries:
+            self.start()
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    audio = CallAudio()
+    loop = GLib.MainLoop()
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)
+    try:
+        loop.run()
+    finally:
+        audio.stop()
