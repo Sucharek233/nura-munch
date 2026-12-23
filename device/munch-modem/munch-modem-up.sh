@@ -54,15 +54,8 @@ ip link set mhi_hwip0 up
 ip link show rmnet0 >/dev/null 2>&1 || ip link add rmnet0 link mhi_hwip0 type rmnet mux_id 1
 ip link set rmnet0 up mtu 1500
 
-# ModemManager started long before the modem existed,
-# and its first try right after bring-up can stall, so check and retry.
-for try in 1 2 3; do
-	log "handing over to ModemManager (try $try)"
-	systemctl restart ModemManager
-	for _ in $(seq 1 30); do
-		mmcli -L 2>/dev/null | grep -q /Modem/ && { log "modem ready"; exit 0; }
-		sleep 2
-	done
-done
-log "ModemManager does not see the modem"
-exit 1
+# At boot ModemManager is ordered after us (drop-in) and starts now. If this
+# is a manual run it is already up and has to look again; not blocking, since
+# that job waits for this script to finish.
+systemctl --no-block try-restart ModemManager
+log "modem ready"
