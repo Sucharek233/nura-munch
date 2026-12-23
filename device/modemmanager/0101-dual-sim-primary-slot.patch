@@ -1,0 +1,286 @@
+Dual SIM: find the primary SIM, and switch it, by provisioning session
+
+On the SDX55 both slots are active at the same time, so the slot status
+does not say which card is in use.
+
+diff -urN a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
+--- a/src/mm-shared-qmi.c	2026-12-23 19:22:46.406108304 +0100
++++ b/src/mm-shared-qmi.c	2026-12-23 19:22:46.530099485 +0100
+@@ -3343,6 +3343,79 @@
+     return TRUE;
+ }
+ 
++/* With both slots of a DSDS modem active, the slot status doesn't tell which one
++ * is in use: that's the one bound to the primary GW provisioning session. Returns
++ * the physical slot number, or 0 if unknown. */
++static guint
++find_primary_gw_slot (QmiMessageUimGetCardStatusOutput *output,
++                      GArray                           *physical_slots)
++{
++    guint16 index_gw_primary = 0xFFFF;
++    guint   logical_slot;
++    guint   i;
++
++    if (!qmi_message_uim_get_card_status_output_get_card_status (
++            output, &index_gw_primary, NULL, NULL, NULL, NULL, NULL))
++        return 0;
++    logical_slot = (index_gw_primary & 0xFF00) >> 8;
++    if (logical_slot == 0xFF)
++        return 0;
++    logical_slot++;
++
++    for (i = 0; i < physical_slots->len; i++) {
++        QmiPhysicalSlotStatusSlot *slot;
++
++        slot = &g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i);
++        if (slot->physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++            slot->logical_slot == logical_slot)
++            return i + 1;
++    }
++    return 0;
++}
++
++static guint
++count_active_slots (GArray *physical_slots)
++{
++    guint i;
++    guint n = 0;
++
++    for (i = 0; i < physical_slots->len; i++) {
++        if (g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, i).physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE)
++            n++;
++    }
++    return n;
++}
++
++static void
++load_sim_slots_get_card_status_ready (QmiClientUim *client,
++                                      GAsyncResult *res,
++                                      GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput)  output = NULL;
++    g_autoptr(GError)                            error = NULL;
++    LoadSimSlotsContext                         *ctx;
++    MMIfaceModem                                *self;
++    Private                                     *priv;
++    guint                                        primary = 0;
++
++    self = g_task_get_source_object (task);
++    ctx  = g_task_get_task_data (task);
++    priv = get_private (MM_SHARED_QMI (self));
++
++    output = qmi_client_uim_get_card_status_finish (client, res, &error);
++    if (output && qmi_message_uim_get_card_status_output_get_result (output, &error) && priv->slots_status)
++        primary = find_primary_gw_slot (output, priv->slots_status);
++
++    if (primary)
++        ctx->active_slot_number = primary;
++    else
++        mm_obj_dbg (self, "couldn't find primary GW slot, assuming slot %u: %s",
++                    ctx->active_slot_number, error ? error->message : "no session");
++
++    g_task_return_boolean (task, TRUE);
++    g_object_unref (task);
++}
++
+ static void
+ uim_get_slot_status_ready (QmiClientUim *client,
+                            GAsyncResult *res,
+@@ -3477,6 +3550,16 @@
+     }
+     g_assert_cmpuint (ctx->sim_slots->len, ==, physical_slots->len);
+ 
++    if (count_active_slots (physical_slots) > 1) {
++        qmi_client_uim_get_card_status (ctx->client_uim,
++                                        NULL,
++                                        10,
++                                        NULL,
++                                        (GAsyncReadyCallback) load_sim_slots_get_card_status_ready,
++                                        task);
++        return;
++    }
++
+     g_task_return_boolean (task, TRUE);
+     g_object_unref (task);
+ }
+@@ -3545,6 +3628,155 @@
+     g_object_unref (task);
+ }
+ 
++/* DSDS: both slots stay active, so swap which card is bound to the primary and
++ * which one to the secondary GW provisioning session. */
++typedef struct {
++    guint   slot_number;
++    GArray *physical_slots;
++    guint   step;
++    guint8  card_slot[2]; /* new primary, new secondary; 0 if none */
++    GArray *aid[2];
++    GError *error;
++} SwapProvisioningContext;
++
++static void
++swap_provisioning_context_free (SwapProvisioningContext *ctx)
++{
++    g_clear_pointer (&ctx->physical_slots, g_array_unref);
++    g_clear_pointer (&ctx->aid[0], g_array_unref);
++    g_clear_pointer (&ctx->aid[1], g_array_unref);
++    g_clear_error (&ctx->error);
++    g_slice_free (SwapProvisioningContext, ctx);
++}
++
++static void swap_provisioning_step (QmiClientUim *client,
++                                    GTask        *task);
++
++static void
++swap_provisioning_ready (QmiClientUim *client,
++                         GAsyncResult *res,
++                         GTask        *task)
++{
++    g_autoptr(QmiMessageUimChangeProvisioningSessionOutput)  output = NULL;
++    g_autoptr(GError)                                        error = NULL;
++    SwapProvisioningContext                                 *ctx;
++
++    ctx = g_task_get_task_data (task);
++    output = qmi_client_uim_change_provisioning_session_finish (client, res, &error);
++    if (!output || !qmi_message_uim_change_provisioning_session_output_get_result (output, &error)) {
++        mm_obj_warn (g_task_get_source_object (task), "provisioning session change %u failed: %s",
++                     ctx->step, error->message);
++        /* Deactivating may fail harmlessly. Always go on, so that no card is
++         * left without a session. */
++        if (ctx->step == 2)
++            ctx->error = g_steal_pointer (&error);
++    }
++    ctx->step++;
++    swap_provisioning_step (client, task);
++}
++
++/* steps 0, 1: deactivate primary, secondary; 2, 3: activate them */
++static void
++swap_provisioning_step (QmiClientUim *client,
++                        GTask        *task)
++{
++    g_autoptr(QmiMessageUimChangeProvisioningSessionInput)  input = NULL;
++    SwapProvisioningContext                                *ctx;
++    guint                                                   i;
++
++    ctx = g_task_get_task_data (task);
++
++    if (ctx->step == 4 || (ctx->step == 3 && !ctx->card_slot[1])) {
++        if (ctx->error)
++            g_task_return_error (task, g_steal_pointer (&ctx->error));
++        else {
++            mm_obj_msg (g_task_get_source_object (task), "SIM slot %u is now primary", ctx->slot_number);
++            g_task_return_boolean (task, TRUE);
++        }
++        g_object_unref (task);
++        return;
++    }
++
++    i = ctx->step % 2;
++    input = qmi_message_uim_change_provisioning_session_input_new ();
++    qmi_message_uim_change_provisioning_session_input_set_session_change (
++        input,
++        i ? QMI_UIM_SESSION_TYPE_SECONDARY_GW_PROVISIONING : QMI_UIM_SESSION_TYPE_PRIMARY_GW_PROVISIONING,
++        ctx->step >= 2,
++        NULL);
++    if (ctx->step >= 2)
++        qmi_message_uim_change_provisioning_session_input_set_application_information (
++            input, ctx->card_slot[i], ctx->aid[i], NULL);
++    qmi_client_uim_change_provisioning_session (client,
++                                                input,
++                                                10,
++                                                NULL,
++                                                (GAsyncReadyCallback) swap_provisioning_ready,
++                                                task);
++}
++
++static void
++swap_provisioning_get_card_status_ready (QmiClientUim *client,
++                                         GAsyncResult *res,
++                                         GTask        *task)
++{
++    g_autoptr(QmiMessageUimGetCardStatusOutput)  output = NULL;
++    SwapProvisioningContext                     *ctx;
++    GError                                      *error = NULL;
++    GArray                                      *cards = NULL;
++    guint                                        wanted;
++    guint                                        i;
++    guint                                        j;
++
++    ctx = g_task_get_task_data (task);
++
++    output = qmi_client_uim_get_card_status_finish (client, res, &error);
++    if (!output ||
++        !qmi_message_uim_get_card_status_output_get_result (output, &error) ||
++        !qmi_message_uim_get_card_status_output_get_card_status (output, NULL, NULL, NULL, NULL, &cards, &error)) {
++        g_task_return_error (task, error);
++        g_object_unref (task);
++        return;
++    }
++
++    if (find_primary_gw_slot (output, ctx->physical_slots) == ctx->slot_number) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_EXISTS,
++                                 "SIM slot switch operation not needed");
++        g_object_unref (task);
++        return;
++    }
++
++    wanted = g_array_index (ctx->physical_slots, QmiPhysicalSlotStatusSlot, ctx->slot_number - 1).logical_slot;
++    for (i = 0; i < cards->len; i++) {
++        QmiMessageUimGetCardStatusOutputCardStatusCardsElement *card;
++        guint                                                   n;
++
++        card = &g_array_index (cards, QmiMessageUimGetCardStatusOutputCardStatusCardsElement, i);
++        if (card->card_state != QMI_UIM_CARD_STATE_PRESENT)
++            continue;
++        n = (i + 1 == wanted) ? 0 : 1;
++        for (j = 0; j < card->applications->len && !ctx->aid[n]; j++) {
++            QmiMessageUimGetCardStatusOutputCardStatusCardsElementApplicationsElementV2 *app;
++
++            app = &g_array_index (card->applications,
++                                  QmiMessageUimGetCardStatusOutputCardStatusCardsElementApplicationsElementV2, j);
++            if (app->type != QMI_UIM_CARD_APPLICATION_TYPE_SIM && app->type != QMI_UIM_CARD_APPLICATION_TYPE_USIM)
++                continue;
++            ctx->card_slot[n] = i + 1;
++            ctx->aid[n] = g_array_ref (app->application_identifier_value);
++        }
++    }
++
++    if (!ctx->card_slot[0]) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_NOT_FOUND,
++                                 "no usable SIM in slot %u", ctx->slot_number);
++        g_object_unref (task);
++        return;
++    }
++
++    swap_provisioning_step (client, task);
++}
++
+ static void
+ uim_switch_get_slot_status_ready (QmiClientUim *client,
+                                   GAsyncResult *res,
+@@ -3578,6 +3810,24 @@
+         return;
+     }
+ 
++    if (slot_number >= 1 && slot_number <= physical_slots->len &&
++        count_active_slots (physical_slots) > 1 &&
++        g_array_index (physical_slots, QmiPhysicalSlotStatusSlot, slot_number - 1).physical_slot_status == QMI_UIM_SLOT_STATE_ACTIVE) {
++        SwapProvisioningContext *ctx;
++
++        ctx = g_slice_new0 (SwapProvisioningContext);
++        ctx->slot_number = slot_number;
++        ctx->physical_slots = g_array_ref (physical_slots);
++        g_task_set_task_data (task, ctx, (GDestroyNotify) swap_provisioning_context_free);
++        qmi_client_uim_get_card_status (client,
++                                        NULL,
++                                        10,
++                                        NULL,
++                                        (GAsyncReadyCallback) swap_provisioning_get_card_status_ready,
++                                        task);
++        return;
++    }
++
+     for (i = 0; i < physical_slots->len; i++) {
+         QmiPhysicalSlotStatusSlot *slot_status;
+ 

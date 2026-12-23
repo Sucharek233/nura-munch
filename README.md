@@ -39,7 +39,8 @@ See [STATUS.md](STATUS.md). Hardware facts and where each one comes from:
   no storage of its own: on every boot the phone copies its firmware from the
   modem partition and feeds it over PCIe. The partitions with the IMEI and
   calibration are only read, never written.
-- **With two SIMs, slot 1 is always used.** One SIM works in either slot.
+- **With two SIMs, one is used at a time.** Switch with `mmcli -m any --set-primary-sim-slot=2` (about 30 s).
+  One SIM works in either slot.
 - **Calls connect but have no sound yet.**
 
 ## Building

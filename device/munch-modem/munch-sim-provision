@@ -66,7 +66,10 @@ power_cycle_slot () {
 # power off SIM".  Read the id out of the card status, per slot.
 n=0
 changed=1
-PRIMARY_SLOT=${MODEM_PRIMARY_SLOT:-1}
+# With two cards, go on using the one that was selected before the shutdown
+# ('down' saves it).
+PRIMARY_SLOT=${MODEM_PRIMARY_SLOT:-$(cat /var/lib/munch-modem/primary-slot 2>/dev/null)}
+[ "$PRIMARY_SLOT" = "2" ] || PRIMARY_SLOT=1
 slots=("$PRIMARY_SLOT" $([ "$PRIMARY_SLOT" = "1" ] && echo 2 || echo 1))
 for slot in "${slots[@]}"; do
     aid=$(slot_aid "$slot")
@@ -85,4 +88,22 @@ for slot in "${slots[@]}"; do
 done
 
 [ "$n" -gt 0 ] || log "no SIM found in either slot"
+
+# Both cards may already be up, but the other way around.
+current=$(qmicli -d $DEV --uim-get-card-status 2>/dev/null |
+    sed -n "s/.*Primary GW:.*slot '\([0-9]*\)'.*/\1/p")
+if [ "$n" -eq 2 ] && [ -n "$current" ] && [ "$current" != "$PRIMARY_SLOT" ]; then
+    log "slot $PRIMARY_SLOT: making it primary instead of slot $current"
+    for type in primary secondary; do
+        qmicli -d $DEV --uim-change-provisioning-session=\
+"session-type=$type-gw-provisioning,activate=no" >> "$LOG" 2>&1
+    done
+    type=primary
+    for slot in "${slots[@]}"; do
+        qmicli -d $DEV --uim-change-provisioning-session=\
+"session-type=$type-gw-provisioning,activate=yes,slot=$slot,aid=$(slot_aid "$slot")" >> "$LOG" 2>&1
+        type=secondary
+    done
+    changed=0
+fi
 exit $changed
