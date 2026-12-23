@@ -20,7 +20,7 @@ deviceinfo_screen_height="2400"
 # Kernel options
 deviceinfo_dtb="qcom/sm8250-xiaomi-munch"
 deviceinfo_append_dtb="true"
-deviceinfo_kernel_cmdline="selinux=0 fw_devlink.sync_state=timeout"
+deviceinfo_kernel_cmdline="selinux=0 fw_devlink.sync_state=timeout pcie_port_pm=force"
 
 # Bootloader related
 # munch's ABL accepts the same Android boot image layout as alioth's
