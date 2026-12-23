@@ -3,12 +3,135 @@ Dual SIM: find the primary SIM, and switch it, by provisioning session
 On the SDX55 both slots are active at the same time, so the slot status
 does not say which card is in use.
 
-Also wait 1 s instead of 10 s for two GPS replies that this modem does not
-send. The modem only becomes usable after that.
+Also do not ask the SDX55 for its carrier configuration, SUPL server and
+assistance data. It never answers and the modem only becomes usable after the
+timeouts, at every start and SIM switch. For the same reason shorten the pause
+before a modem is set up again, but after a switch let it register first:
+interrupted there, it can get stuck until it is restarted.
 
+diff -urN a/src/mm-broadband-modem-qmi.c b/src/mm-broadband-modem-qmi.c
+--- a/src/mm-broadband-modem-qmi.c	2026-12-23 19:22:46.290116554 +0100
++++ b/src/mm-broadband-modem-qmi.c	2026-12-23 21:03:52.934499540 +0100
+@@ -14947,6 +14947,8 @@
+     iface->load_sim_slots_finish = mm_shared_qmi_load_sim_slots_finish;
+     iface->set_primary_sim_slot = mm_shared_qmi_set_primary_sim_slot;
+     iface->set_primary_sim_slot_finish = mm_shared_qmi_set_primary_sim_slot_finish;
++    iface->wait_sim_slot_switched = mm_shared_qmi_wait_registered;
++    iface->wait_sim_slot_switched_finish = mm_shared_qmi_wait_registered_finish;
+     iface->setup_sim_hot_swap = mm_shared_qmi_setup_sim_hot_swap;
+     iface->setup_sim_hot_swap_finish = mm_shared_qmi_setup_sim_hot_swap_finish;
+ 
+diff -urN a/src/mm-device.c b/src/mm-device.c
+--- a/src/mm-device.c	2026-12-23 19:22:46.294116270 +0100
++++ b/src/mm-device.c	2026-12-23 20:16:23.384227498 +0100
+@@ -524,7 +524,7 @@
+ 
+ /*****************************************************************************/
+ 
+-#define REPROBE_SECS 2
++#define REPROBE_MSECS 200
+ 
+ static gboolean
+ reprobe (MMDevice *self)
+@@ -557,7 +557,7 @@
+     if (mm_base_modem_get_reprobe (modem)) {
+         if (self->priv->reprobe_id)
+             g_source_remove (self->priv->reprobe_id);
+-        self->priv->reprobe_id = g_timeout_add_seconds (REPROBE_SECS, (GSourceFunc)reprobe, self);
++        self->priv->reprobe_id = g_timeout_add (REPROBE_MSECS, (GSourceFunc)reprobe, self);
+     }
+ 
+     g_object_unref (modem);
+diff -urN a/src/mm-iface-modem-location.c b/src/mm-iface-modem-location.c
+--- a/src/mm-iface-modem-location.c	2026-12-23 19:22:46.298115986 +0100
++++ b/src/mm-iface-modem-location.c	2026-12-23 20:16:23.380227603 +0100
+@@ -1807,6 +1807,8 @@
+         /* If the modem supports A-GPS, load SUPL server */
+         if ((ctx->capabilities & (MM_MODEM_LOCATION_SOURCE_AGPS_MSA |
+                                   MM_MODEM_LOCATION_SOURCE_AGPS_MSB)) &&
++            /* the SDX55 never answers this */
++            g_strcmp0 (mm_base_modem_get_plugin (MM_BASE_MODEM (self)), "qcom-soc") != 0 &&
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supl_server &&
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supl_server_finish) {
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supl_server (
+@@ -1824,6 +1826,8 @@
+                                   MM_MODEM_LOCATION_SOURCE_AGPS_MSB |
+                                   MM_MODEM_LOCATION_SOURCE_GPS_RAW |
+                                   MM_MODEM_LOCATION_SOURCE_GPS_NMEA)) &&
++            /* the SDX55 never answers this */
++            g_strcmp0 (mm_base_modem_get_plugin (MM_BASE_MODEM (self)), "qcom-soc") != 0 &&
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supported_assistance_data &&
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supported_assistance_data_finish) {
+             MM_IFACE_MODEM_LOCATION_GET_IFACE (self)->load_supported_assistance_data (
+diff -urN a/src/mm-iface-modem.c b/src/mm-iface-modem.c
+--- a/src/mm-iface-modem.c	2026-12-23 19:22:46.298115986 +0100
++++ b/src/mm-iface-modem.c	2026-12-23 21:03:52.930499594 +0100
+@@ -341,6 +341,17 @@
+ /*****************************************************************************/
+ 
+ static void
++after_sim_switch_registered_ready (MMIfaceModem *self,
++                                   GAsyncResult *res)
++{
++    g_autoptr(GError) error = NULL;
++
++    if (!MM_IFACE_MODEM_GET_IFACE (self)->wait_sim_slot_switched_finish (self, res, &error))
++        mm_obj_warn (self, "waiting for registration after SIM switch: %s", error->message);
++    mm_base_modem_set_valid (MM_BASE_MODEM (self), FALSE);
++}
++
++static void
+ after_sim_event_disable_ready (MMBaseModem  *self,
+                                GAsyncResult *res)
+ {
+@@ -350,6 +361,16 @@
+     if (error)
+         mm_obj_err (self, "failed to disable after SIM switch event: %s", error->message);
+ 
++    if (get_private (MM_IFACE_MODEM (self))->ongoing_primary_sim_slot_switch &&
++        MM_IFACE_MODEM_GET_IFACE (self)->wait_sim_slot_switched &&
++        MM_IFACE_MODEM_GET_IFACE (self)->wait_sim_slot_switched_finish) {
++        MM_IFACE_MODEM_GET_IFACE (self)->wait_sim_slot_switched (
++            MM_IFACE_MODEM (self),
++            (GAsyncReadyCallback) after_sim_switch_registered_ready,
++            NULL);
++        return;
++    }
++
+     /* set invalid either way, so that it's reprobed */
+     mm_base_modem_set_valid (self, FALSE);
+ }
+@@ -5979,6 +6000,8 @@
+          * lifetime of the modem. Therefore, if we already have them loaded,
+          * don't try to load them again. */
+         if (mm_gdbus_modem_get_carrier_configuration (ctx->skeleton) == NULL &&
++            /* the SDX55 never answers this */
++            g_strcmp0 (mm_base_modem_get_plugin (MM_BASE_MODEM (self)), "qcom-soc") != 0 &&
+             MM_IFACE_MODEM_GET_IFACE (self)->load_carrier_config &&
+             MM_IFACE_MODEM_GET_IFACE (self)->load_carrier_config_finish) {
+             MM_IFACE_MODEM_GET_IFACE (self)->load_carrier_config (
+diff -urN a/src/mm-iface-modem.h b/src/mm-iface-modem.h
+--- a/src/mm-iface-modem.h	2026-12-23 19:22:46.298115986 +0100
++++ b/src/mm-iface-modem.h	2026-12-23 21:03:52.930499594 +0100
+@@ -372,6 +372,15 @@
+                                               GAsyncResult         *res,
+                                               GError              **error);
+ 
++    /* Wait until the modem has settled after a SIM slot switch, before it is
++     * set up again (optional) */
++    void     (* wait_sim_slot_switched)        (MMIfaceModem         *self,
++                                                GAsyncReadyCallback   callback,
++                                                gpointer              user_data);
++    gboolean (* wait_sim_slot_switched_finish) (MMIfaceModem         *self,
++                                                GAsyncResult         *res,
++                                                GError              **error);
++
+     /* Create bearer */
+     void (*create_bearer) (MMIfaceModem *self,
+                            MMBearerProperties *properties,
 diff -urN a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
 --- a/src/mm-shared-qmi.c	2026-12-23 19:22:46.406108304 +0100
-+++ b/src/mm-shared-qmi.c	2026-12-23 19:39:11.921128529 +0100
++++ b/src/mm-shared-qmi.c	2026-12-23 20:51:10.268726925 +0100
 @@ -3343,6 +3343,79 @@
      return TRUE;
  }
@@ -287,21 +410,110 @@ diff -urN a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
      for (i = 0; i < physical_slots->len; i++) {
          QmiPhysicalSlotStatusSlot *slot_status;
  
-@@ -5421,7 +5671,7 @@
-                                            "get-server",
-                                            G_CALLBACK (loc_location_get_server_indication_cb),
-                                            task);
--    ctx->timeout_id = g_timeout_add_seconds (10,
-+    ctx->timeout_id = g_timeout_add_seconds (1,
-                                              (GSourceFunc)loc_location_get_server_indication_timed_out,
-                                              task);
+@@ -3643,6 +3893,90 @@
+ }
  
-@@ -7629,7 +7879,7 @@
-                                            "get-predicted-orbits-data-source",
-                                            G_CALLBACK (loc_location_get_predicted_orbits_data_source_indication_cb),
-                                            task);
--    ctx->timeout_id = g_timeout_add_seconds (10,
-+    ctx->timeout_id = g_timeout_add_seconds (1,
-                                              (GSourceFunc)loc_location_get_predicted_orbits_data_source_indication_timed_out,
-                                              task);
+ /*****************************************************************************/
++/* Wait until the modem has registered by itself after a SIM slot switch.
++ *
++ * The SDX55 does that in about a second. Asking it to register in the middle of
++ * that can leave it searching forever, with both SIMs, until it is restarted. */
++
++#define WAIT_REGISTERED_FIRST_MSECS 700
++#define WAIT_REGISTERED_NEXT_MSECS  300
++#define WAIT_REGISTERED_MAX_TRIES   30
++
++static gboolean wait_registered_query (GTask *task);
++
++gboolean
++mm_shared_qmi_wait_registered_finish (MMIfaceModem  *self,
++                                      GAsyncResult  *res,
++                                      GError       **error)
++{
++    return g_task_propagate_boolean (G_TASK (res), error);
++}
++
++static void
++wait_registered_get_serving_system_ready (QmiClientNas *client,
++                                          GAsyncResult *res,
++                                          GTask        *task)
++{
++    g_autoptr(QmiMessageNasGetServingSystemOutput)  output = NULL;
++    QmiNasRegistrationState                         state = QMI_NAS_REGISTRATION_STATE_UNKNOWN;
++    guint                                           tries;
++
++    output = qmi_client_nas_get_serving_system_finish (client, res, NULL);
++    if (output && qmi_message_nas_get_serving_system_output_get_result (output, NULL))
++        qmi_message_nas_get_serving_system_output_get_serving_system (output, &state, NULL, NULL, NULL, NULL, NULL);
++
++    tries = GPOINTER_TO_UINT (g_task_get_task_data (task)) + 1;
++    if (state == QMI_NAS_REGISTRATION_STATE_REGISTERED) {
++        mm_obj_msg (g_task_get_source_object (task), "registered with the new SIM");
++        g_task_return_boolean (task, TRUE);
++        g_object_unref (task);
++        return;
++    }
++    if (tries >= WAIT_REGISTERED_MAX_TRIES) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_ABORTED,
++                                 "not registered in time");
++        g_object_unref (task);
++        return;
++    }
++    g_task_set_task_data (task, GUINT_TO_POINTER (tries), NULL);
++    g_timeout_add (WAIT_REGISTERED_NEXT_MSECS, (GSourceFunc) wait_registered_query, task);
++}
++
++static gboolean
++wait_registered_query (GTask *task)
++{
++    QmiClient *client;
++
++    client = mm_shared_qmi_peek_client (MM_SHARED_QMI (g_task_get_source_object (task)),
++                                        QMI_SERVICE_NAS,
++                                        MM_PORT_QMI_FLAG_DEFAULT,
++                                        NULL);
++    if (!client) {
++        g_task_return_new_error (task, MM_CORE_ERROR, MM_CORE_ERROR_FAILED, "no NAS client");
++        g_object_unref (task);
++        return G_SOURCE_REMOVE;
++    }
++    qmi_client_nas_get_serving_system (QMI_CLIENT_NAS (client),
++                                       NULL,
++                                       3,
++                                       NULL,
++                                       (GAsyncReadyCallback) wait_registered_get_serving_system_ready,
++                                       task);
++    return G_SOURCE_REMOVE;
++}
++
++void
++mm_shared_qmi_wait_registered (MMIfaceModem        *self,
++                               GAsyncReadyCallback  callback,
++                               gpointer             user_data)
++{
++    /* the first query comes late enough not to see the previous registration */
++    g_timeout_add (WAIT_REGISTERED_FIRST_MSECS,
++                   (GSourceFunc) wait_registered_query,
++                   g_task_new (self, NULL, callback, user_data));
++}
++
++/*****************************************************************************/
+ /* UIM refresh indication handling */
  
+ #define REFRESH_START_TIMEOUT_SECS  3
+diff -urN a/src/mm-shared-qmi.h b/src/mm-shared-qmi.h
+--- a/src/mm-shared-qmi.h	2026-12-23 19:22:46.306115416 +0100
++++ b/src/mm-shared-qmi.h	2026-12-23 20:51:10.264726978 +0100
+@@ -192,6 +192,12 @@
+                                                                      GPtrArray           **sim_slots,
+                                                                      guint                *primary_sim_slot,
+                                                                      GError              **error);
++void     mm_shared_qmi_wait_registered             (MMIfaceModem         *self,
++                                                    GAsyncReadyCallback   callback,
++                                                    gpointer              user_data);
++gboolean mm_shared_qmi_wait_registered_finish      (MMIfaceModem         *self,
++                                                    GAsyncResult         *res,
++                                                    GError              **error);
+ void               mm_shared_qmi_set_primary_sim_slot               (MMIfaceModem         *self,
+                                                                      guint                 sim_slot,
+                                                                      GAsyncReadyCallback   callback,
