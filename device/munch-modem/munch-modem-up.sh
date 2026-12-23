@@ -18,14 +18,35 @@ mkdir -p /readwrite /var/lib/munch-modem
 
 for m in qrtr_mhi mhi_wwan_ctrl mhi_net rmnet; do modprobe $m || log "modprobe $m failed"; done
 
-log "starting firmware servers"
-setsid python3 -u $D/sahara-srv.py >> "$MODEM_LOG" 2>&1 &
-setsid python3 -u $D/efs-srv.py >> "$MODEM_LOG" 2>&1 &
-sleep 1
+# A warm reboot does not reset the modem. If it crashed on the way down it first
+# hands over its dump, gets reset by the Sahara server and then has to be found
+# on PCIe again. Any other failed start gets the same treatment.
+EP=/sys/bus/pci/devices/0002:01:00.0
+for try in 1 2 3; do
+	log "starting firmware servers (try $try)"
+	SAHARA_LOG=/var/log/munch-modem-sahara.log
+	: > "$SAHARA_LOG"
+	setsid python3 -u $D/sahara-srv.py >> "$SAHARA_LOG" 2>&1 &
+	sahara=$!
+	setsid python3 -u $D/efs-srv.py >> "$MODEM_LOG" 2>&1 &
+	efs=$!
+	sleep 1
 
-log "powering the modem up"
-modprobe mhi_pci_generic sdx_health=0 sdx_rpm=0
-for _ in $(seq 1 90); do [ -e /dev/wwan0qmi0 ] && break; sleep 2; done
+	log "powering the modem up"
+	modprobe mhi_pci_generic sdx_health=0 sdx_rpm=0
+	[ -e $EP ] || echo 1 > /sys/bus/pci/rescan
+	for _ in $(seq 1 60); do
+		[ -e /dev/wwan0qmi0 ] && break 2
+		grep -q "RESET_RESP: the modem restarts" "$SAHARA_LOG" && break
+		sleep 1
+	done
+
+	log "no mission mode; last from the modem: $(tail -n 1 "$SAHARA_LOG" | cut -c1-120)"
+	kill $sahara $efs 2>/dev/null
+	sleep 3
+	[ -e $EP ] && echo 1 > $EP/remove
+	sleep 2
+done
 [ -e /dev/wwan0qmi0 ] || { log "modem never reached mission mode"; exit 1; }
 log "mission mode reached"
 

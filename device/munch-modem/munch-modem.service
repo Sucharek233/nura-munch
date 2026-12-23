@@ -8,6 +8,8 @@ Requires=munch-modem-firmware.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/munch-modem/up
+ExecStop=/usr/libexec/munch-modem/down
+TimeoutStopSec=20
 TimeoutStartSec=600
 UMask=0077
 

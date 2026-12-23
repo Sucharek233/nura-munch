@@ -5,7 +5,7 @@ Taken from the POCO F3 (alioth) port: SDX55 bring-up by @cancelledbit,
 https://github.com/cancelledbit/alioth-modem. Rebased from 7.2 to 7.3;
 added: stop the event ring poller before the rings are freed; leave receive
 buffers to the client drivers, which own them since 7.3 (double free when
-the modem died); do not wait for a dead modem on removal.
+the modem died); do not wait for a dead modem on removal; WAKE# support.
 ---
 diff -ruN a/drivers/bus/mhi/common.h b/drivers/bus/mhi/common.h
 --- a/drivers/bus/mhi/common.h	2026-12-10 13:56:53.000000000 +0100
@@ -493,8 +493,8 @@ diff -ruN a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
  	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
 diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
 --- a/drivers/bus/mhi/host/pci_generic.c	2026-12-10 13:56:53.000000000 +0100
-+++ b/drivers/bus/mhi/host/pci_generic.c	2026-12-23 03:51:36.904539510 +0100
-@@ -8,12 +8,24 @@
++++ b/drivers/bus/mhi/host/pci_generic.c	2026-12-23 13:28:21.732657510 +0100
+@@ -8,12 +8,26 @@
   * Copyright (C) 2020 Linaro Ltd <loic.poulain@linaro.org>
   */
  
@@ -514,12 +514,14 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  #include <linux/pci.h>
 +#include <linux/platform_device.h>
  #include <linux/pm_runtime.h>
++#include <linux/pm_wakeirq.h>
++#include <linux/irq.h>
 +#include <linux/sizes.h>
 +#include <linux/spmi.h>
  #include <linux/timer.h>
  #include <linux/workqueue.h>
  
-@@ -31,6 +43,60 @@
+@@ -31,6 +45,60 @@
  #define MHI_EDL_DB			91
  #define MHI_EDL_COOKIE			0xEDEDEDED
  
@@ -580,7 +582,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  /**
   * struct mhi_pci_dev_info - MHI PCI device specific information
   * @config: MHI controller configuration
-@@ -39,6 +105,7 @@
+@@ -39,6 +107,7 @@
   * @fw: firmware path (if any)
   * @edl: emergency download mode firmware path (if any)
   * @edl_trigger: capable of triggering EDL mode in the device (if supported)
@@ -588,7 +590,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
   * @bar_num: PCI base address register to use for MHI MMIO register space
   * @dma_data_width: DMA transfer word size (32 or 64 bits)
   * @vf_dma_data_width: DMA transfer word size for VF's (optional)
-@@ -55,6 +122,7 @@
+@@ -55,6 +124,7 @@
  	const char *fw;
  	const char *edl;
  	bool edl_trigger;
@@ -596,7 +598,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	unsigned int bar_num;
  	unsigned int dma_data_width;
  	unsigned int vf_dma_data_width;
-@@ -77,7 +145,7 @@
+@@ -77,7 +147,7 @@
  		.lpm_notify = false,			\
  		.offload_channel = false,		\
  		.doorbell_mode_switch = false,		\
@@ -605,7 +607,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  #define MHI_CHANNEL_CONFIG_DL(ch_num, ch_name, el_count, ev_ring) \
  	{						\
-@@ -120,7 +188,7 @@
+@@ -120,7 +190,7 @@
  		.lpm_notify = false,			\
  		.offload_channel = false,		\
  		.doorbell_mode_switch = true,		\
@@ -614,7 +616,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  #define MHI_CHANNEL_CONFIG_HW_DL(ch_num, ch_name, el_count, ev_ring) \
  	{						\
-@@ -150,7 +218,7 @@
+@@ -150,7 +220,7 @@
  		.lpm_notify = false,			\
  		.offload_channel = false,		\
  		.doorbell_mode_switch = false,		\
@@ -623,7 +625,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  #define MHI_CHANNEL_CONFIG_DL_SBL(ch_num, ch_name, el_count, ev_ring) \
  	{						\
-@@ -167,6 +235,24 @@
+@@ -167,6 +237,24 @@
  		.doorbell_mode_switch = false,		\
  	}
  
@@ -648,7 +650,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  #define MHI_CHANNEL_CONFIG_UL_FP(ch_num, ch_name, el_count, ev_ring) \
  	{						\
  		.num = ch_num,				\
-@@ -180,7 +266,7 @@
+@@ -180,7 +268,7 @@
  		.lpm_notify = false,			\
  		.offload_channel = false,		\
  		.doorbell_mode_switch = false,		\
@@ -657,7 +659,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  #define MHI_CHANNEL_CONFIG_DL_FP(ch_num, ch_name, el_count, ev_ring) \
  	{						\
-@@ -425,6 +511,131 @@
+@@ -425,6 +513,131 @@
  	.edl_trigger = true,
  };
  
@@ -789,7 +791,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static const struct mhi_pci_dev_info mhi_qcom_sdx24_info = {
  	.name = "qcom-sdx24",
  	.edl = "qcom/prog_firehose_sdx24.mbn",
-@@ -966,7 +1177,7 @@
+@@ -966,7 +1179,7 @@
  	{ PCI_DEVICE(PCI_VENDOR_ID_QCOM, 0x0304),
  		.driver_data = (kernel_ulong_t) &mhi_qcom_sdx24_info },
  	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, PCI_VENDOR_ID_QCOM, 0x010c),
@@ -798,7 +800,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	/* EM919x (sdx55), use the same vid:pid as qcom-sdx55m */
  	{ PCI_DEVICE_SUB(PCI_VENDOR_ID_QCOM, 0x0306, 0x18d7, 0x0200),
  		.driver_data = (kernel_ulong_t) &mhi_sierra_em919x_info },
-@@ -1095,11 +1306,63 @@
+@@ -1095,11 +1308,63 @@
  	struct mhi_controller mhi_cntrl;
  	struct pci_saved_state *pci_state;
  	struct work_struct recovery_work;
@@ -862,7 +864,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static int mhi_pci_read_reg(struct mhi_controller *mhi_cntrl,
  			    void __iomem *addr, u32 *out)
  {
-@@ -1113,6 +1376,9 @@
+@@ -1113,6 +1378,9 @@
  	writel(val, addr);
  }
  
@@ -872,7 +874,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static void mhi_pci_status_cb(struct mhi_controller *mhi_cntrl,
  			      enum mhi_callback cb)
  {
-@@ -1127,6 +1393,16 @@
+@@ -1127,6 +1395,16 @@
  		break;
  	case MHI_CB_EE_MISSION_MODE:
  		pm_runtime_allow(&pdev->dev);
@@ -889,7 +891,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  		break;
  	default:
  		break;
-@@ -1235,6 +1511,7 @@
+@@ -1235,6 +1513,7 @@
  
  	mhi_cntrl->irq = irq;
  
@@ -897,7 +899,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	return 0;
  }
  
-@@ -1308,6 +1585,33 @@
+@@ -1308,6 +1587,33 @@
  		dev_err(&pdev->dev, "Recovery failed: %d\n", err);
  }
  
@@ -931,7 +933,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static void health_check(struct timer_list *t)
  {
  	struct mhi_pci_device *mhi_pdev = timer_container_of(mhi_pdev, t,
-@@ -1319,7 +1623,13 @@
+@@ -1319,7 +1625,13 @@
  		return;
  
  	if (!mhi_pci_is_alive(mhi_cntrl)) {
@@ -946,7 +948,64 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  		queue_work(system_long_wq, &mhi_pdev->recovery_work);
  		return;
  	}
-@@ -1379,12 +1689,16 @@
+@@ -1362,6 +1674,56 @@
+ 	return ret;
+ }
+ 
++/*
++ * WAKE# of the flashless SDX55. The PCI core looks for this GPIO on the root
++ * port while scanning, but does not get it on SM8250 and says nothing. Without
++ * it the modem cannot reach a suspended host, and it crashes when nobody
++ * stores its settings.
++ */
++static void sdx_wake_setup(struct pci_dev *pdev)
++{
++	struct pci_dev *rp = pcie_find_root_port(pdev);
++	struct gpio_desc *gpio;
++	int irq, ret;
++
++	if (pdev->device != 0x0306 || !rp || !rp->dev.of_node)
++		return;
++	if (rp->wake) {
++		dev_info(&pdev->dev, "WAKE# handled by the PCI core\n");
++		return;
++	}
++
++	gpio = devm_fwnode_gpiod_get(&pdev->dev, dev_fwnode(&rp->dev), "wake",
++				     GPIOD_IN, "sdx55-wake");
++	if (IS_ERR(gpio)) {
++		dev_warn(&pdev->dev, "no WAKE# GPIO: %ld\n", PTR_ERR(gpio));
++		return;
++	}
++
++	irq = gpiod_to_irq(gpio);
++	if (irq < 0) {
++		dev_warn(&pdev->dev, "no WAKE# interrupt: %d\n", irq);
++		return;
++	}
++
++	irq_set_irq_type(irq, IRQ_TYPE_LEVEL_LOW);
++	ret = dev_pm_set_dedicated_wake_irq(&pdev->dev, irq);
++	if (ret) {
++		dev_warn(&pdev->dev, "cannot use WAKE#: %d\n", ret);
++		return;
++	}
++	device_init_wakeup(&pdev->dev, true);
++	dev_info(&pdev->dev, "WAKE# on irq %d\n", irq);
++}
++
++static void sdx_wake_teardown(struct pci_dev *pdev)
++{
++	if (!pdev->dev.power.wakeirq)
++		return;
++	device_init_wakeup(&pdev->dev, false);
++	dev_pm_clear_wake_irq(&pdev->dev);
++}
++
+ static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
+ {
+ 	const struct mhi_pci_dev_info *info = (struct mhi_pci_dev_info *) id->driver_data;
+@@ -1379,12 +1741,16 @@
  		return -ENOMEM;
  
  	INIT_WORK(&mhi_pdev->recovery_work, mhi_pci_recovery_work);
@@ -963,7 +1022,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	/* Initialize health check monitor only for Physical functions */
  	if (!pdev->is_virtfn)
  		timer_setup(&mhi_pdev->health_check_timer, health_check, 0);
-@@ -1415,21 +1729,39 @@
+@@ -1415,21 +1781,39 @@
  	if (info->edl_trigger)
  		mhi_cntrl->edl_trigger = mhi_pci_generic_edl_trigger;
  
@@ -1004,7 +1063,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  	/* Have stored pci confspace at hand for restore in sudden PCI error.
  	 * cache the state locally and discard the PCI core one.
-@@ -1440,7 +1772,7 @@
+@@ -1440,7 +1824,7 @@
  
  	err = mhi_register_controller(mhi_cntrl, mhi_cntrl_config);
  	if (err)
@@ -1013,7 +1072,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  	/* MHI bus does not power up the controller by default */
  	err = mhi_prepare_for_power_up(mhi_cntrl);
-@@ -1462,7 +1794,7 @@
+@@ -1462,19 +1846,23 @@
  		mod_timer(&mhi_pdev->health_check_timer, jiffies + HEALTH_CHECK_PERIOD);
  
  	/* Allow runtime suspend only if both PME from D3Hot and M3 are supported */
@@ -1022,7 +1081,14 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  		pm_runtime_set_autosuspend_delay(&pdev->dev, 2000);
  		pm_runtime_use_autosuspend(&pdev->dev);
  		pm_runtime_mark_last_busy(&pdev->dev);
-@@ -1475,6 +1807,8 @@
+ 		pm_runtime_put_noidle(&pdev->dev);
+ 	}
+ 
++	sdx_wake_setup(pdev);
++
+ 	return 0;
+ 
+ err_unprepare:
  	mhi_unprepare_after_power_down(mhi_cntrl);
  err_unregister:
  	mhi_unregister_controller(mhi_cntrl);
@@ -1031,7 +1097,14 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  	return err;
  }
-@@ -1490,9 +1824,14 @@
+@@ -1484,15 +1872,21 @@
+ 	struct mhi_pci_device *mhi_pdev = pci_get_drvdata(pdev);
+ 	struct mhi_controller *mhi_cntrl = &mhi_pdev->mhi_cntrl;
+ 
++	sdx_wake_teardown(pdev);
+ 	pm_runtime_forbid(&pdev->dev);
+ 	pci_disable_sriov(pdev);
+ 
  	if (!pdev->is_virtfn)
  		timer_delete_sync(&mhi_pdev->health_check_timer);
  	cancel_work_sync(&mhi_pdev->recovery_work);
@@ -1047,7 +1120,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  		mhi_unprepare_after_power_down(mhi_cntrl);
  	}
  
-@@ -1504,6 +1843,7 @@
+@@ -1504,6 +1898,7 @@
  		mhi_soc_reset(mhi_cntrl);
  
  	mhi_unregister_controller(mhi_cntrl);
@@ -1055,7 +1128,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  }
  
  static void mhi_pci_shutdown(struct pci_dev *pdev)
-@@ -1641,7 +1981,8 @@
+@@ -1641,7 +2036,8 @@
  		goto pci_suspend; /* Nothing to do at MHI level */
  
  	/* Transition to M3 state */
@@ -1065,7 +1138,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	if (err) {
  		dev_err(&pdev->dev, "failed to suspend device: %d\n", err);
  		clear_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status);
-@@ -1704,6 +2045,45 @@
+@@ -1704,6 +2100,45 @@
  	return 0;
  }
  
@@ -1111,7 +1184,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static int  __maybe_unused mhi_pci_suspend(struct device *dev)
  {
  	pm_runtime_disable(dev);
-@@ -1764,6 +2144,305 @@
+@@ -1764,6 +2199,305 @@
  #endif
  };
  
@@ -1417,7 +1490,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static struct pci_driver mhi_pci_driver = {
  	.name		= "mhi-pci-generic",
  	.id_table	= mhi_pci_id_table,
-@@ -1774,7 +2453,37 @@
+@@ -1774,7 +2508,37 @@
  	.driver.pm	= &mhi_pci_pm_ops,
  	.sriov_configure = pci_sriov_configure_simple,
  };

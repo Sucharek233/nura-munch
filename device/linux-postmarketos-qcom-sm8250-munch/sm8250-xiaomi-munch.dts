@@ -1061,12 +1061,20 @@
 	aux-devs = <&earpiece_switch>;
 	pin-switches = "Bottom Speaker Speaker";
 
-	/* stock qcom,audio-routing: mic inputs and their bias supplies */
+	/*
+	 * stock qcom,audio-routing: mic inputs and their bias supplies. The
+	 * ADC outputs have to be tied to the TX macro: a dangling output counts
+	 * as in use and keeps the mic, the codec and the ADSP powered forever.
+	 */
 	audio-routing = "AMIC1", "MIC BIAS1",
 			"AMIC2", "MIC BIAS2",
 			"AMIC3", "MIC BIAS3",
 			"AMIC4", "MIC BIAS3",
-			"AMIC5", "MIC BIAS4";
+			"AMIC5", "MIC BIAS4",
+			"TX SWR_ADC0", "ADC1_OUTPUT",
+			"TX SWR_ADC1", "ADC2_OUTPUT",
+			"TX SWR_ADC2", "ADC3_OUTPUT",
+			"TX SWR_ADC3", "ADC4_OUTPUT";
 
 	pinctrl-0 = <&tert_mi2s_active>;
 	pinctrl-names = "default";

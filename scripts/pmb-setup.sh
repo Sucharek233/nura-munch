@@ -9,6 +9,12 @@ mkdir -p "$NM_HOME"
 if [ ! -d "$PMB_DIR/.git" ]; then
 	git clone --depth=1 "$PMB_URL" "$PMB_DIR"
 fi
+# Alpine splits long "provides" lists since December 2026; drop this patch once
+# pmbootstrap copes with it itself.
+fix="$REPO/scripts/patches/pmbootstrap-apkindex-split-lists.patch"
+if git -C "$PMB_DIR" apply --check "$fix" 2>/dev/null; then
+	git -C "$PMB_DIR" apply "$fix"
+fi
 
 sed -e "s|@WORK@|$PMB_WORK|g" -e "s|@JOBS@|$(nproc)|g" \
 	"$REPO/config/pmbootstrap.cfg" > "$PMB_CFG"
