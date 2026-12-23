@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=8
+pkgrel=9
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -49,6 +49,7 @@ source="
 	0004-drm-panel-add-xiaomi-munch-l11r-panel.patch
 	0005-input-ft8756-add-ft3658u.patch
 	0006-asoc-tfa987x-boost-fixes-and-gain-control.patch
+	0007-mhi-flashless-sdx55-modem.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -88,11 +89,12 @@ package() {
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
 23bd0c3f49d526313bf9466311a4ff1b200d98118f2b8ec3382c0071f58a3f166fd7502051e1800cbcaf78709a1882ba0a9bb236992d98c3ea044366a388b03a  config-postmarketos-qcom-sm8250-munch.aarch64
-09c2c752c93b2477692d6369169cd9478365c6c4553d171edf1d0a1f5f04bc185ba3921868b5637692d959eaed0e5662358f2c98a83b000574ccf38acc6e412d  sm8250-xiaomi-munch.dts
+8b5fa46d5ed3ae194027756f832be28cf5f22e69f838387c4efe93724a709441a39b8d2e5cc587c15faca90c266ba3537ec737071302effe2eae3e4777d84e18  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
 f50f110396df6dc7d8007d9ebce88b4ae79a1d44c98d24a5119fd8f5567ff200db761f2b6c8a59bdf1267b4f57b5d341ecd952e51d439b10eee063beaecfea3c  0004-drm-panel-add-xiaomi-munch-l11r-panel.patch
 6963e5d8e730253b5e2d3680164a467f5e65a76cd13fc09a5950f9b027c00f9290ae790eeff0e8f408209465f3a48c56276115a4891fadf060d876d8614cbb2d  0005-input-ft8756-add-ft3658u.patch
 eb59b184ff252cf142260a75c128de54c9ff5064c9b3aeaeccc0259837eeb298c6099481877544f4ec2b911c5feb7824b290beb9dba5760e7c530092f45f9f35  0006-asoc-tfa987x-boost-fixes-and-gain-control.patch
+f08c2e5d4cd185d37e6bdcd858c9b4f119839a2f669545024e44b09afef94f36da6c74d6841d8b916bad416c037f5ee0d547998b0048fbff92e562789dbc0744  0007-mhi-flashless-sdx55-modem.patch
 "

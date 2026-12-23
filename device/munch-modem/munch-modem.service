@@ -1,0 +1,15 @@
+[Unit]
+Description=Bring up the SDX55 modem
+After=local-fs.target munch-tqftpserv.service munch-modem-firmware.service
+Wants=munch-tqftpserv.service
+Requires=munch-modem-firmware.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/munch-modem/up
+TimeoutStartSec=400
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

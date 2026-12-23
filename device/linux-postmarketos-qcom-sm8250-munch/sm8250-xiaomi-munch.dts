@@ -46,6 +46,18 @@
 		serial0 = &uart6;
 	};
 
+	/*
+	 * SDX55 modem handshake lines, same pins as stock qcom,mdm0.
+	 * Compatibles as in the alioth port's driver patch (0007).
+	 */
+	modem-ctrl {
+		compatible = "xiaomi,alioth-modem-ctrl";
+		ap2mdm-status-gpios = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+		ap2mdm-errfatal-gpios = <&tlmm 57 GPIO_ACTIVE_HIGH>;
+		mdm2ap-status-gpios = <&tlmm 3 GPIO_ACTIVE_HIGH>;
+		mdm2ap-errfatal-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
+	};
+
 	/* Switches the top amp between the top speaker and the earpiece */
 	earpiece_switch: earpiece-switch {
 		compatible = "simple-audio-mux";
@@ -814,6 +826,32 @@
 	vdda-phy-supply = <&vreg_l5a_0p88>;
 	vdda-pll-supply = <&vreg_l9a_1p2>;
 	status = "okay";
+};
+
+/* SDX55 modem */
+&pcie2 {
+	status = "okay";
+
+	pcie@0 {
+		wwan@0 {
+			compatible = "qcom,sdx55m", "pci17cb,0306";
+			reg = <0x10000 0x0 0x0 0x0 0x0>;
+		};
+	};
+};
+
+&pcie2_phy {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
+&spmi_bus {
+	/* the modem's own PMIC (PMX55): only used for a manual warm reset */
+	pmic@8 {
+		compatible = "xiaomi,alioth-modem-pmic";
+		reg = <0x8 0>;
+	};
 };
 
 &pcieport0 {

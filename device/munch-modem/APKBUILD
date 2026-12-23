@@ -1,0 +1,71 @@
+pkgname=munch-modem
+pkgdesc="SDX55 modem bring-up for the Xiaomi POCO F4 (munch)"
+pkgver=1
+pkgrel=0
+_tqftp=1.3
+url="https://github.com/Sucharek233/nura-munch"
+license="MIT AND BSD-3-Clause"
+arch="aarch64"
+options="!check"
+depends="
+	bash
+	iproute2
+	kmod
+	modemmanager
+	python3
+	qmi-utils
+	qrtr
+"
+makedepends="meson qrtr-dev zstd-dev"
+# Modem scripts: @cancelledbit's alioth-modem, via the POCO F3 port.
+# The modem looks for the TFTP service as QRTR instance 3, hence our own copy.
+source="
+	tqftpserv-$_tqftp.tar.gz::https://github.com/linux-msm/tqftpserv/archive/v$_tqftp.tar.gz
+	tqftpserv-qrtr-instance.patch
+	munch-sahara-srv.py
+	munch-efs-srv.py
+	munch-sim-provision
+	munch-modem-up.sh
+	munch-modem-firmware.sh
+	munch-modem-firmware.service
+	munch-modem.service
+	munch-tqftpserv.service
+	munch-modem-modprobe.conf
+	77-mm-ignore-sdx55-extra.rules
+	77-mm-sdx55-qrtr.rules
+"
+builddir="$srcdir/tqftpserv-$_tqftp"
+
+build() {
+	abuild-meson . output
+	meson compile -C output
+}
+
+package() {
+	local d="$pkgdir/usr/libexec/munch-modem"
+	install -Dm755 output/tqftpserv "$d/tqftpserv"
+	install -Dm755 "$srcdir/munch-sahara-srv.py" "$d/sahara-srv.py"
+	install -Dm755 "$srcdir/munch-efs-srv.py" "$d/efs-srv.py"
+	install -Dm755 "$srcdir/munch-sim-provision" "$d/sim-provision"
+	install -Dm755 "$srcdir/munch-modem-up.sh" "$d/up"
+	install -Dm755 "$srcdir/munch-modem-firmware.sh" "$d/firmware"
+	install -Dm644 "$srcdir"/munch-*.service -t "$pkgdir/usr/lib/systemd/system"
+	install -Dm644 "$srcdir/munch-modem-modprobe.conf" "$pkgdir/usr/lib/modprobe.d/munch-modem.conf"
+	install -Dm644 "$srcdir"/77-mm-*.rules -t "$pkgdir/usr/lib/udev/rules.d"
+}
+
+sha512sums="
+1e43ef53633baf8b06132dc84bf8274ab9cf96c7d5c4c99b31d908f03ed6e90fc1a67ade76220ef2ed87eac8be50f5ac2de554ec3a604f026054ba6609364a74  tqftpserv-1.3.tar.gz
+cfd3ab936fde90717527a0357d3bf1a6fdb0848204ee26663ee0658aadd590fdd683f6acbcfbbfd829f657223504aaef271298af27e557935175665bfd59eb0b  tqftpserv-qrtr-instance.patch
+1a4967974ad260c62ba16ddc57d2b9fb95392c2b4df4de8b6ce27ba261c4a550e74afc988211e2370cee789d739ab4f1b5ecb513d6be7ab5e37b82e3dc05a869  munch-sahara-srv.py
+c768ce9a067037aa343e9988725229d10efbed38ee79119a448c5cf9cb2cade20ee0e413f088510eb9b609281810f8581b6a1c9101ee3ced9b4eccf843e20bfa  munch-efs-srv.py
+1982aa1e0f512bced068d8be1ec547e5d46dd017010ea546f366a776c24a5f88c39bfca60fe6be0f40a07de2dc4a0bb90f0984c9011048615a4d1333f46b8057  munch-sim-provision
+f36d9954afba3c60c9c5fb334615e43531c96e96a7c59a4bb01f133c2dcb4978c2c35a6eb4d9b99801bc8f079fb83bcb09f728f190669b13b736cbe2cfdf6a4d  munch-modem-up.sh
+acaf7059c21ea6ed08efa5e8c7d123ed5b4068508d27f1d18376080b6934a152b39ef56228fb50414b2d6a02b1595d3d80a3a4be2e27aa0b2d4f4f4c0c5315d6  munch-modem-firmware.sh
+320a0821bf07062dec543aac9f1ff62a6791038e2cb0b8265cc88b7b80e4e6d04ce86709657863735e63c2593d40300bbdc7615b0f2ac2976eadf089d7697ea2  munch-modem-firmware.service
+18f9cdb6cd1ed5bf3a75b5fb0d5327d72f8cd6e3fde9a8155860b40167ae59cf5714f9e0979262fccb8a1c9c000707211f5098034b73a11218bed1b13b34f59f  munch-modem.service
+4f593ca3a503d9c7acf6dc8079da315498f5fa78e344f457bf371f9aebf473908040fe15a9dae507d010049b67039c73f24a75a26709a57706324b20149decfd  munch-tqftpserv.service
+8dd57e6ee42d50cf1ca08062cee699913189337b654a7a9dd3d9a5f566eccf8f01a0d49fa7b9a642b47df7af2a4eaded184730c58b64e3b6df9b9e47983dab51  munch-modem-modprobe.conf
+0510620cced157d0fe0b0e1a12b086f004da1b0bb35f7d94732e640f4918fbcca2f6ec432d3cb263772185e702886b3167e50be7170f1d44ebf2be6991c27223  77-mm-ignore-sdx55-extra.rules
+2692d0873894d6623ba7dc11214f4b723d663d756c6d933b980ff4c745aa453a8df41ca51cb7fd70adf1b2a9f8210dbebf8b71edd530d129da11b6662cebab98  77-mm-sdx55-qrtr.rules
+"

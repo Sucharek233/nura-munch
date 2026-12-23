@@ -1,0 +1,8 @@
+[Unit]
+Description=Copy the SDX55 firmware and NV out of the phone's partitions
+Before=munch-modem.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/munch-modem/firmware
