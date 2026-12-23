@@ -48,6 +48,7 @@ class CallAudio:
         self.streams = []
         self.watch = None
         self.gain = None
+        self.bottom = True
         # an earlier run may not have got to it
         self.set_gain(AMP_GAIN)
         self.on = False
@@ -150,26 +151,41 @@ class CallAudio:
             # gone for a moment while the output changes
             log.debug("no volume: %r", e)
             return
+        speaker = "Speaker" in sink["name"]
         if sink["mute"] or level <= 0:
             gain = 0
         else:
             db = RANGE_DB * (min(level, 1) - 1)
-            if "Speaker" in sink["name"]:
+            if speaker:
                 db += SPEAKER_DB
             gain = max(1, round(AMP_GAIN * 10 ** (db / 20)))
         self.set_gain(gain)
+        if speaker:
+            self.set_bottom(gain > 0)
+        else:
+            # the profile of the earpiece has it off, and turns it on again
+            self.bottom = True
 
     def set_gain(self, gain):
-        if gain == self.gain:
-            return
-        try:
-            for amp in ("Top", "Bottom"):
-                subprocess.run(["amixer", "-q", "-c", "0", "cset",
-                                f"name={amp} Speaker Amp Gain", str(gain)],
-                               check=True, timeout=5)
+        if gain != self.gain and all(
+                [self.control(f"{amp} Speaker Amp Gain", gain)
+                 for amp in ("Top", "Bottom")]):
             self.gain = gain
+
+    def set_bottom(self, on):
+        """the lowest gain can still be heard from the bottom speaker"""
+        if on != self.bottom and self.control("Bottom Speaker Speaker Switch",
+                                              int(on)):
+            self.bottom = on
+
+    def control(self, name, value):
+        try:
+            subprocess.run(["amixer", "-q", "-c", "0", "cset",
+                            "name=" + name, str(value)], check=True, timeout=5)
+            return True
         except (OSError, subprocess.SubprocessError) as e:
-            log.error("gain %d: %s", gain, e)
+            log.error("%s %d: %s", name, value, e)
+            return False
 
     def watch_volume(self):
         self.watch = subprocess.Popen(["pactl", "subscribe"],
@@ -248,6 +264,7 @@ class CallAudio:
             self.on = False
         self.close_streams()
         self.set_gain(AMP_GAIN)
+        self.set_bottom(True)
 
     def wanted(self):
         return any(s in WITH_SOUND for s in self.calls.values())
