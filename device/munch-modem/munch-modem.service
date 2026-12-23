@@ -8,7 +8,7 @@ Requires=munch-modem-firmware.service
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/libexec/munch-modem/up
-TimeoutStartSec=400
+TimeoutStartSec=600
 UMask=0077
 
 [Install]

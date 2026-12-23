@@ -11,7 +11,7 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 | M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ✅ both amps play (left=top, right=bottom) via mainline tfa987x + sm8250 sndcard; UCM "Speaker" sink in PulseAudio; sound good in phosh; crackle only at 90-100% (no limiter: consider lower amp gain or a limiter). No speaker protection (Android runs it in the DSP); mics: WCD938x on SoundWire, main mic (AMIC1/ADC1) as UCM "Mic" source, top mic (AMIC5/ADC4) works, not exposed yet; earpiece via GPIO 127 switch as UCM "Earpiece" works. Amp boost converter is off on purpose (no speaker protection), likely cause of the crackle |
 | M5 | Haptics: AW86927 | ✅ 170 Hz drive + feedbackd theme, taps felt everywhere |
 | M6 | Sensors via SLPI (munch sensor registry) | ✅ accel (auto-rotate), light, compass; 🚧 proximity: SSC exposes no proximity sensor (TCS3701 prox not coming up) |
-| M7 | Modem (SDX55) data/voice, GPS | 🧪 ported from alioth (kernel 0007, `munch-modem`, patched ModemManager), built, not run yet; `munch-modem.service` is not enabled. Known on alioth: data needs both SIM slots filled, modem is lost after suspend, no call audio |
+| M7 | Modem (SDX55) data/voice, GPS | 🚧 ported from alioth (kernel 0007, `munch-modem`, patched ModemManager): SDX55 boots, both SIMs ready, LTE registration and mobile data work with both slots filled. NV partitions are only read (checksums unchanged). To test: SMS, single SIM, 5G. Known on alioth: data needs both slots filled, modem is lost after suspend, no call audio. GPS not started |
 | M8 | Cameras (wide + front first) | ❌ |
 | M9 | Suspend, thermal, long soak test | ❌ |
 

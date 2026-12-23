@@ -33,6 +33,12 @@ for _ in $(seq 1 30); do q --dms-get-operating-mode >/dev/null 2>&1 && break; sl
 log "enabling the radio"
 q --dms-set-operating-mode=online >> "$MODEM_LOG" 2>&1
 
+# The cards take a moment to show up; only provision by hand if they don't
+# become ready on their own.
+for _ in $(seq 1 15); do
+	q --uim-get-card-status 2>/dev/null | grep -q "Application state: 'ready'" && break
+	sleep 2
+done
 $D/sim-provision || true
 
 for _ in $(seq 1 20); do
@@ -48,7 +54,15 @@ ip link set mhi_hwip0 up
 ip link show rmnet0 >/dev/null 2>&1 || ip link add rmnet0 link mhi_hwip0 type rmnet mux_id 1
 ip link set rmnet0 up mtu 1500
 
-# ModemManager started long before the modem existed
-log "handing over to ModemManager"
-systemctl restart ModemManager
-log "modem ready"
+# ModemManager started long before the modem existed,
+# and its first try right after bring-up can stall, so check and retry.
+for try in 1 2 3; do
+	log "handing over to ModemManager (try $try)"
+	systemctl restart ModemManager
+	for _ in $(seq 1 30); do
+		mmcli -L 2>/dev/null | grep -q /Modem/ && { log "modem ready"; exit 0; }
+		sleep 2
+	done
+done
+log "ModemManager does not see the modem"
+exit 1

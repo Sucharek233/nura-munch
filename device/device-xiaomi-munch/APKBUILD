@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=8
+pkgrel=9
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -21,6 +21,7 @@ depends="
 	linux-firmware-qcom
 	linux-firmware-qca
 	linux-firmware-ath11k
+	munch-modem
 "
 makedepends="devicepkg-dev"
 source="
