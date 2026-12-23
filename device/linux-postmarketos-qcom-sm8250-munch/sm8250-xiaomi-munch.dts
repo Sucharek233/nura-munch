@@ -985,7 +985,8 @@
 	wcd_tx: codec@0,3 {
 		compatible = "sdw20217010d00";
 		reg = <0 3>;
-		qcom,tx-port-mapping = <2 2 3 4>;
+		/* stock qcom,swr-port-mapping: ADC1/2 on master port 2, ADC3/4 on 3 */
+		qcom,tx-port-mapping = <2 3 4 5>;
 	};
 };
 
