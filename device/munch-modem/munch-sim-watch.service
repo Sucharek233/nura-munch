@@ -1,0 +1,11 @@
+[Unit]
+Description=Set up SIM cards when they are put in
+After=munch-modem.service ModemManager.service
+Requisite=munch-modem.service
+PartOf=munch-modem.service
+
+[Service]
+ExecStart=/usr/libexec/munch-modem/sim-watch
+Restart=on-failure
+RestartSec=10
+UMask=0077

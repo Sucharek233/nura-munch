@@ -1,7 +1,7 @@
 [Unit]
 Description=Bring up the SDX55 modem
 After=local-fs.target munch-tqftpserv.service munch-modem-firmware.service
-Wants=munch-tqftpserv.service
+Wants=munch-tqftpserv.service munch-sim-watch.service
 Requires=munch-modem-firmware.service
 
 [Service]

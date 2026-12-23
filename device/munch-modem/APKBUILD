@@ -1,7 +1,7 @@
 pkgname=munch-modem
 pkgdesc="SDX55 modem bring-up for the Xiaomi POCO F4 (munch)"
 pkgver=1
-pkgrel=6
+pkgrel=7
 _tqftp=1.3
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT AND BSD-3-Clause"
@@ -25,6 +25,8 @@ source="
 	munch-sahara-srv.py
 	munch-efs-srv.py
 	munch-sim-provision
+	munch-sim-watch.sh
+	munch-sim-watch.service
 	munch-modem-up.sh
 	munch-modem-down.sh
 	munch-modem-firmware.sh
@@ -53,6 +55,7 @@ package() {
 	install -Dm755 "$srcdir/munch-sahara-srv.py" "$d/sahara-srv.py"
 	install -Dm755 "$srcdir/munch-efs-srv.py" "$d/efs-srv.py"
 	install -Dm755 "$srcdir/munch-sim-provision" "$d/sim-provision"
+	install -Dm755 "$srcdir/munch-sim-watch.sh" "$d/sim-watch"
 	install -Dm755 "$srcdir/munch-modem-up.sh" "$d/up"
 	install -Dm755 "$srcdir/munch-modem-down.sh" "$d/down"
 	install -Dm755 "$srcdir/munch-modem-firmware.sh" "$d/firmware"
@@ -70,12 +73,14 @@ sha512sums="
 cfd3ab936fde90717527a0357d3bf1a6fdb0848204ee26663ee0658aadd590fdd683f6acbcfbbfd829f657223504aaef271298af27e557935175665bfd59eb0b  tqftpserv-qrtr-instance.patch
 303c59d00c976fff85c5b7bbe8486439d95ccb8abf9ccceed592acc66bbdf0f4a6b4051f69ba3f2a76f3dfa4e87d65c322314effc66b71bb17a0e37bec4eb0ca  munch-sahara-srv.py
 c768ce9a067037aa343e9988725229d10efbed38ee79119a448c5cf9cb2cade20ee0e413f088510eb9b609281810f8581b6a1c9101ee3ced9b4eccf843e20bfa  munch-efs-srv.py
-7762f6e523b3e98be5deef9591cec2733d148f277d1344cb069d21619750e9ecfa5031e9a63703eb1c5b5d9a84719627938dd99699ec0d2fe0ac79b11309a63f  munch-sim-provision
+817b202f2c83de5e045961b61788665fc88c6db928c95429225535b52b44430ec0171c7a1d17504d23131592698d3b50e6f7c8a4e5cfdf1af70822906549a076  munch-sim-provision
+bfd75cee4e7a2e78ec2631b7765a9f6fbe279725f6a078c06df5b1d0b44cad282ce4a3547188300f078b0ef3bb2c5af67757132d626d6d65b26e6c949c727716  munch-sim-watch.sh
+4961cdd31065581e0e95ba4bd85b67585bf492135de20c96eb5dd35d2bbff1ab024aaf835dbab21cb43fb84bcb5f0a144786c7a1d0c661895e469da7101983cc  munch-sim-watch.service
 b512e73090217f1c72afac6829dc1d7de475487b221c8489c36065c4047134d89040b626fac77a26e9e1aa84caed5262557a36f3affd48557ea0236e2a07ddb6  munch-modem-up.sh
 93a0c23e54974aca6b5250f47f1f328934d8c2510a3bd545fcac59cb8b96bdffa82dd989b7c8650d1a91da7aa8c182205a466c8920cec969a4eb48a1ae28c06a  munch-modem-down.sh
 acaf7059c21ea6ed08efa5e8c7d123ed5b4068508d27f1d18376080b6934a152b39ef56228fb50414b2d6a02b1595d3d80a3a4be2e27aa0b2d4f4f4c0c5315d6  munch-modem-firmware.sh
 320a0821bf07062dec543aac9f1ff62a6791038e2cb0b8265cc88b7b80e4e6d04ce86709657863735e63c2593d40300bbdc7615b0f2ac2976eadf089d7697ea2  munch-modem-firmware.service
-7063f69c84919bc46303dcc0ee48c4ab381b401520fc77cf36e76be0fee20a76b349413a3594370ac9dedacd3e0979e111efa715caa073cd03f0846fbed3cd85  munch-modem.service
+ef0d10d5e73e229f967ab8086a4b956b723dd110fef054583c9c7ea9be74a6fb1cc0d92bbd86e5e93ec1ca4ecf5dd5fac26dc7b857016b2daa4fc286f33afb42  munch-modem.service
 a17290b8d40ccfdf64456e8ebf163ff1f1cba543d4d486098d5e7638a741b61189ae00636d2b43c6d39590e972b5f5870a417052d73ad06413730bfa9622c6b4  munch-modem-recover.sh
 44d92c570e256693955a26a71bae614b1732a58024f8ccdb3b9a11b5eeb301a9ff905d0e43631d3c946250f28166db70c6210e8deebfd2e127c0b884a31790f3  munch-modem-recover.service
 99630c27b18a1a01c92f21a215a260b35b83e6fe62a9a9768f2b77e38fad0b6bcb5fd9c4a19d8b27ec0cfd9b3ccd9eee68d4f69480fcd0e63c8589379c42b179  78-munch-modem-recover.rules

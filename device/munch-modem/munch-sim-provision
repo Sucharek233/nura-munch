@@ -31,18 +31,21 @@ sim_ready () {
         awk -v want="Slot [$1]:" '
             index($0, want) {inslot=1; next}
             inslot && index($0, "Slot [") {exit}
-            inslot && /Application state: .ready./ {print "ready"; exit}'
+            inslot && /Application state: .(ready|pin1|puk1)/ {print "ready"; exit}'
 }
 
 # A card that has just been powered up sits in application state 'detected' and
-# never initialises by itself.  It reaches 'ready' only after the slot is power
-# cycled, and only once a provisioning session is bound to it - power cycling
-# before provisioning changes nothing.  Until the application is ready
+# never initialises by itself, only once a provisioning session is bound to it.
+# That takes about a second; if it does not work, power cycle the slot (which
+# changes nothing before provisioning).  Until the application is ready
 # ModemManager sees no SIM at all and gives up with "sim-missing", even though
 # the card status says 'present'.
 power_cycle_slot () {
     local slot=$1 i
-    [ -n "$(sim_ready "$slot")" ] && return 0
+    for i in $(seq 1 10); do
+        [ -n "$(sim_ready "$slot")" ] && { log "slot $slot: application ready"; return 0; }
+        sleep 0.5
+    done
     log "slot $slot: power cycling the card"
     qmicli -d $DEV --uim-sim-power-off="$slot" >> "$LOG" 2>&1
     sleep 3
@@ -91,9 +94,9 @@ done
 
 # Both cards may already be up, but the other way around.
 current=$(qmicli -d $DEV --uim-get-card-status 2>/dev/null |
-    sed -n "s/.*Primary GW:.*slot '\([0-9]*\)'.*/\1/p")
-if [ "$n" -eq 2 ] && [ -n "$current" ] && [ "$current" != "$PRIMARY_SLOT" ]; then
-    log "slot $PRIMARY_SLOT: making it primary instead of slot $current"
+    sed -n "s/.*ary GW:.*slot '\([0-9]*\)'.*/\1/p" | paste -sd' ')
+if [ "$n" -eq 2 ] && [ -n "$current" ] && [ "$current" != "${slots[*]}" ]; then
+    log "primary and secondary slot: ${slots[*]} instead of $current"
     for type in primary secondary; do
         qmicli -d $DEV --uim-change-provisioning-session=\
 "session-type=$type-gw-provisioning,activate=no" >> "$LOG" 2>&1
