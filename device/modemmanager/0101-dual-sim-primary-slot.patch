@@ -3,9 +3,12 @@ Dual SIM: find the primary SIM, and switch it, by provisioning session
 On the SDX55 both slots are active at the same time, so the slot status
 does not say which card is in use.
 
+Also wait 1 s instead of 10 s for two GPS replies that this modem does not
+send. The modem only becomes usable after that.
+
 diff -urN a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
 --- a/src/mm-shared-qmi.c	2026-12-23 19:22:46.406108304 +0100
-+++ b/src/mm-shared-qmi.c	2026-12-23 19:22:46.530099485 +0100
++++ b/src/mm-shared-qmi.c	2026-12-23 19:39:11.921128529 +0100
 @@ -3343,6 +3343,79 @@
      return TRUE;
  }
@@ -283,4 +286,22 @@ diff -urN a/src/mm-shared-qmi.c b/src/mm-shared-qmi.c
 +
      for (i = 0; i < physical_slots->len; i++) {
          QmiPhysicalSlotStatusSlot *slot_status;
+ 
+@@ -5421,7 +5671,7 @@
+                                            "get-server",
+                                            G_CALLBACK (loc_location_get_server_indication_cb),
+                                            task);
+-    ctx->timeout_id = g_timeout_add_seconds (10,
++    ctx->timeout_id = g_timeout_add_seconds (1,
+                                              (GSourceFunc)loc_location_get_server_indication_timed_out,
+                                              task);
+ 
+@@ -7629,7 +7879,7 @@
+                                            "get-predicted-orbits-data-source",
+                                            G_CALLBACK (loc_location_get_predicted_orbits_data_source_indication_cb),
+                                            task);
+-    ctx->timeout_id = g_timeout_add_seconds (10,
++    ctx->timeout_id = g_timeout_add_seconds (1,
+                                              (GSourceFunc)loc_location_get_predicted_orbits_data_source_indication_timed_out,
+                                              task);
  

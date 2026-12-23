@@ -4,7 +4,7 @@
 maintainer="Achill Gilgenast <achill@achill.org>"
 pkgname=modemmanager
 pkgver=1.25.95_git20261117
-pkgrel=51
+pkgrel=52
 _commit=2c0ecd73fc024f3f906a38b4490f31bee65b437e
 pkgdesc="ModemManager library"
 url="https://www.freedesktop.org/wiki/Software/ModemManager"
@@ -109,5 +109,5 @@ sha512sums="
 6e234cebcdec6d1afbca164ee5c13c96f7132ef31231d5c043cc5750ebe99e362a384d0463874b3c1c30799b433e0d3286add03af13c97fa406b4b5d2b78880c  modemmanager.initd
 f06e9b89acab5b61c5965658d62551b0f168066384674f7c4dd56feb6f811c82c640470e634e32d8c4ef62290588cf974aa5f213e5c67e797a06d33e61fa24ec  0001-intel-XMM7360-fix-big-endian-handling-of-ASN-integer.patch
 847a57c2fcbfca0e542e94e6968753c09196edb139561d0d667528e2c8fd4adfa7577fbb1eed906ad0cdfb0459af1fc9c16b89d4e7a2b1933ad7a9b14a5c66e1  0100-sdx55-flashless-qcom-soc.patch
-a8b90ec7d9c92da066ee7dcedfd0b7b1dd338f2faefb92ecbe82bf5b8d6151d086003faaf3bd13778ec51c8662444b37f922878462d881b67bcd789dfa735a72  0101-dual-sim-primary-slot.patch
+45974ed2bf4a3f8c7f0938eb391613348a64f7a4bf5f2eaac8497b15efe83c59e2fd2069345517a3841ace3beeddd3134064e8c636012c850b4c4d2824730d64  0101-dual-sim-primary-slot.patch
 "

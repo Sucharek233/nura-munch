@@ -46,8 +46,10 @@ CMD = {1: "HELLO", 2: "HELLO_RESP", 3: "READ_DATA", 4: "END_OF_IMAGE",
        0x10: "MEM_DEBUG64", 0x11: "MEM_READ64", 0x12: "READ_DATA64",
        0x13: "RESET_STATE", 0x14: "WRITE_DATA"}
 
-WRITE_CHUNK = 0x400    # MHI_WWAN_MAX_MTU. The device's max_length from HELLO
-                        # bounds command packets, not raw image data.
+# MHI_WWAN_SAHARA_TX_MTU of our kernel patch; anything smaller works too, but
+# with the usual 1 KB the main image alone takes 20 s. The device's max_length
+# from HELLO bounds command packets, not raw image data.
+WRITE_CHUNK = int(os.environ.get("SAHARA_CHUNK", "0x8000"), 0)
 
 MEMDUMP_DIR = "/var/lib/munch-modem/mdmdump"
 MAX_REGION = 4 << 20     # don't try to pull hundreds of MB over a 1 KB channel
@@ -138,13 +140,19 @@ class Server:
         self.send(struct.pack("<2I", 7, 8))
 
     def send(self, data):
-        for i in range(0, len(data), WRITE_CHUNK):
+        global WRITE_CHUNK
+        i = 0
+        while i < len(data):
             piece = data[i:i + WRITE_CHUNK]
             while True:
                 try:
-                    os.write(self.fd, piece)
+                    i += os.write(self.fd, piece)
                     break
                 except OSError as e:
+                    if e.errno == errno.EMSGSIZE and WRITE_CHUNK > 0x400:
+                        log("kernel without large writes, using 1 KB")
+                        WRITE_CHUNK = 0x400
+                        break
                     if e.errno in (errno.EAGAIN, errno.ENOMEM, errno.ENOSPC):
                         time.sleep(0.001)
                         continue

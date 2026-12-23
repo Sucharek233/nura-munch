@@ -26,6 +26,8 @@ for try in 1 2 3; do
 	log "starting firmware servers (try $try)"
 	SAHARA_LOG=/var/log/munch-modem-sahara.log
 	: > "$SAHARA_LOG"
+	# large writes are much faster; go back to 1 KB if they did not work
+	[ $try -eq 1 ] || export SAHARA_CHUNK=0x400
 	setsid python3 -u $D/sahara-srv.py >> "$SAHARA_LOG" 2>&1 &
 	sahara=$!
 	setsid python3 -u $D/efs-srv.py >> "$MODEM_LOG" 2>&1 &

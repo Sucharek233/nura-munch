@@ -5,7 +5,8 @@ Taken from the POCO F3 (alioth) port: SDX55 bring-up by @cancelledbit,
 https://github.com/cancelledbit/alioth-modem. Rebased from 7.2 to 7.3;
 added: stop the event ring poller before the rings are freed; leave receive
 buffers to the client drivers, which own them since 7.3 (double free when
-the modem died); do not wait for a dead modem on removal; WAKE# support.
+the modem died); do not wait for a dead modem on removal; WAKE# support;
+larger writes on the Sahara channel.
 ---
 diff -ruN a/drivers/bus/mhi/common.h b/drivers/bus/mhi/common.h
 --- a/drivers/bus/mhi/common.h	2026-12-10 13:56:53.000000000 +0100
@@ -1710,17 +1711,45 @@ diff -ruN a/drivers/iommu/arm/arm-smmu/arm-smmu.c b/drivers/iommu/arm/arm-smmu/a
  
 diff -ruN a/drivers/net/wwan/mhi_wwan_ctrl.c b/drivers/net/wwan/mhi_wwan_ctrl.c
 --- a/drivers/net/wwan/mhi_wwan_ctrl.c	2026-12-10 13:56:53.000000000 +0100
-+++ b/drivers/net/wwan/mhi_wwan_ctrl.c	2026-12-23 02:03:30.983280591 +0100
-@@ -12,7 +12,7 @@
++++ b/drivers/net/wwan/mhi_wwan_ctrl.c	2026-12-23 19:39:11.917128745 +0100
+@@ -12,7 +12,9 @@
  	MHI_WWAN_RX_REFILL,
  };
  
 -#define MHI_WWAN_MAX_MTU	0x8000
 +#define MHI_WWAN_MAX_MTU	0x400
++/* The flashless SDX55 loads some 90 MB over this channel at every start */
++#define MHI_WWAN_SAHARA_TX_MTU	0x8000
  
  struct mhi_wwan_dev {
  	/* Lower level is a mhi dev, upper level is a wwan port */
-@@ -263,6 +263,22 @@
+@@ -22,6 +24,7 @@
+ 	/* State and capabilities */
+ 	unsigned long flags;
+ 	size_t mtu;
++	size_t tx_mtu;
+ 
+ 	/* Protect against concurrent TX and TX-completion (bh) */
+ 	spinlock_t tx_lock;
+@@ -143,7 +146,7 @@
+ 	struct mhi_wwan_dev *mhiwwan = wwan_port_get_drvdata(port);
+ 	int ret;
+ 
+-	if (skb->len > mhiwwan->mtu)
++	if (skb->len > mhiwwan->tx_mtu)
+ 		return -EMSGSIZE;
+ 
+ 	if (!test_bit(MHI_WWAN_UL_CAP, &mhiwwan->flags))
+@@ -223,6 +226,8 @@
+ 
+ 	mhiwwan->mhi_dev = mhi_dev;
+ 	mhiwwan->mtu = MHI_WWAN_MAX_MTU;
++	mhiwwan->tx_mtu = strcmp(id->chan, "SAHARA") ? MHI_WWAN_MAX_MTU :
++						       MHI_WWAN_SAHARA_TX_MTU;
+ 	INIT_WORK(&mhiwwan->rx_refill, mhi_wwan_ctrl_refill_work);
+ 	spin_lock_init(&mhiwwan->tx_lock);
+ 	spin_lock_init(&mhiwwan->rx_lock);
+@@ -263,6 +268,22 @@
  	{ .chan = "DIAG", .driver_data = WWAN_PORT_QCDM },
  	{ .chan = "FIREHOSE", .driver_data = WWAN_PORT_FIREHOSE },
  	{ .chan = "NMEA", .driver_data = WWAN_PORT_NMEA },
