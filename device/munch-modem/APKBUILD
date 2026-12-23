@@ -1,7 +1,7 @@
 pkgname=munch-modem
 pkgdesc="SDX55 modem bring-up for the Xiaomi POCO F4 (munch)"
 pkgver=1
-pkgrel=10
+pkgrel=11
 _tqftp=1.3
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT AND BSD-3-Clause"

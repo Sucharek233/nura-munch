@@ -1,2 +1,2 @@
 # let the user's session switch call audio, see munch-callaudio.service
-ACTION!="remove", SUBSYSTEM=="platform", DRIVER=="q6voice", RUN+="/bin/sh -c 'cd /sys%p && chgrp plugdev stage mute && chmod g+w stage mute'"
+ACTION!="remove", SUBSYSTEM=="platform", DRIVER=="q6voice", RUN+="/bin/sh -c 'cd /sys%p && chgrp plugdev stage mute volume && chmod g+w stage mute volume'"

@@ -6,8 +6,8 @@ port and the speaker button of a call did nothing.
 ---
 diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
 --- a/src/cad-pulse.c	2026-12-23 23:10:43.679590800 +0100
-+++ b/src/cad-pulse.c	2026-12-23 23:11:19.995831200 +0100
-@@ -971,6 +971,111 @@
++++ b/src/cad-pulse.c	2026-12-23 23:27:43.945576800 +0100
+@@ -971,6 +971,126 @@
      }
  }
  
@@ -23,6 +23,7 @@ diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
 +    const pa_card_profile_info2 *active, *target = NULL;
 +    const pa_card_port_info *port = NULL;
 +    gboolean want_speaker, not_speaker;
++    guint active_outputs = 0;
 +    pa_operation *op = NULL;
 +    gsize verb_len;
 +    guint i, j;
@@ -52,6 +53,15 @@ diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
 +
 +    for (i = 0; i < info->n_ports; i++) {
 +        const pa_card_port_info *p = info->ports[i];
++
++        if (!(p->direction & PA_DIRECTION_OUTPUT))
++            continue;
++        for (j = 0; j < p->n_profiles; j++)
++            active_outputs += g_strcmp0(p->profiles2[j]->name, active->name) == 0;
++    }
++
++    for (i = 0; i < info->n_ports; i++) {
++        const pa_card_port_info *p = info->ports[i];
 +        gboolean is_speaker = p->type == PA_DEVICE_PORT_TYPE_SPEAKER;
 +        gboolean usable = FALSE;
 +
@@ -73,8 +83,13 @@ diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
 +        gboolean keeps_inputs = TRUE;
 +
 +        if (profile == active || g_strcmp0(profile->name, active->name) == 0) {
-+            /* already there, only the sink's port may need to change */
-+            target = NULL;
++            /*
++             * Already there. With several ports on the sink that one may need
++             * to change. Otherwise ask for the profile all the same: a switch
++             * requested just before may still be on its way, and the last
++             * request has to win.
++             */
++            target = active_outputs > 1 ? NULL : active;
 +            break;
 +        }
 +
@@ -119,7 +134,7 @@ diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
  /**
   * cad_pulse_select_mode:
   * @mode:
-@@ -1026,15 +1131,15 @@
+@@ -1026,15 +1146,15 @@
                                                 operation->pulse->card_id,
                                                 set_card_profile, operation);
      } else {
@@ -141,7 +156,7 @@ diff -ru a/src/cad-pulse.c b/src/cad-pulse.c
      }
  
      if (op)
-@@ -1069,17 +1174,17 @@
+@@ -1069,17 +1189,17 @@
  
      operation->pulse = cad_pulse_get_default();
  

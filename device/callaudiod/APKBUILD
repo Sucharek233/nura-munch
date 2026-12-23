@@ -4,7 +4,7 @@
 # Maintainer: TimotheeLF <timotheel-f@protonmail.com>
 pkgname=callaudiod
 pkgver=0.1.99
-pkgrel=50
+pkgrel=51
 pkgdesc="Call audio routing daemon"
 url="https://gitlab.com/mobian1/callaudiod"
 arch="aarch64"

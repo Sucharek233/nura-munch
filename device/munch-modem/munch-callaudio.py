@@ -7,10 +7,14 @@ microphone ports as they are, so keep both open during a call. Runs in the
 user's session because PulseAudio does.
 """
 import glob
+import json
 import logging
+import os
 import subprocess
 
-from gi.repository import Gio, GLib
+import gi
+gi.require_version("GLibUnix", "2.0")
+from gi.repository import Gio, GLib, GLibUnix
 
 MM = "org.freedesktop.ModemManager1"
 VOICE = MM + ".Modem.Voice"
@@ -26,6 +30,13 @@ PCM = ["--raw", "--rate=48000", "--channels=2", "--format=s16le",
        "--client-name=Phone call"]
 RETRIES = 5
 
+# PulseAudio's volume doesn't reach the call, so the DSP gets its own: down to
+# this many dB at the lowest step, silent at zero
+RANGE_DB = 30
+# The loudspeakers distort at full level, there is no speaker protection
+SPEAKER_DB = -5
+CARD = "alsa_output.platform-sound."
+
 log = logging.getLogger("callaudio")
 
 
@@ -33,6 +44,8 @@ class CallAudio:
     def __init__(self):
         self.calls = {}         # path: state
         self.streams = []
+        self.watch = None
+        self.volume = None
         self.on = False
         self.muted = False
         self.retry = 0
@@ -120,6 +133,52 @@ class CallAudio:
             log.error("%s %s: %s", name, value, e)
             return False
 
+    def set_volume(self):
+        """what the volume slider of the output in use says"""
+        try:
+            sinks = json.loads(subprocess.run(
+                ["pactl", "-f", "json", "list", "sinks"], check=True,
+                timeout=5, stdout=subprocess.PIPE).stdout)
+            sink = next(s for s in sinks if s["name"].startswith(CARD))
+            level = max(c["value"] for c in sink["volume"].values()) / 65536
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError,
+                StopIteration) as e:
+            # gone for a moment while the output changes
+            log.debug("no volume: %r", e)
+            return
+        if sink["mute"] or level <= 0:
+            volume = 0
+        else:
+            db = RANGE_DB * (min(level, 1) - 1)
+            if "Speaker" in sink["name"]:
+                db += SPEAKER_DB
+            volume = round(1000 * 10 ** (db / 20))
+        if volume != self.volume and self.write("volume", volume):
+            self.volume = volume
+
+    def watch_volume(self):
+        self.watch = subprocess.Popen(["pactl", "subscribe"],
+                                      env={**os.environ, "LC_ALL": "C"},
+                                      stdout=subprocess.PIPE)
+        fd = self.watch.stdout.fileno()
+        os.set_blocking(fd, False)
+        GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT,
+                          GLib.IOCondition.IN | GLib.IOCondition.HUP,
+                          self.on_pulse, self.watch)
+
+    def on_pulse(self, fd, condition, watch):
+        if watch is not self.watch:
+            return False
+        try:
+            events = os.read(fd, 65536)
+        except BlockingIOError:
+            return True
+        if not events:
+            return False
+        if b" on sink #" in events:
+            self.set_volume()
+        return True
+
     def open_streams(self):
         for cmd, out in (("pacat", None), ("parec", subprocess.DEVNULL)):
             self.streams.append(subprocess.Popen(
@@ -127,10 +186,11 @@ class CallAudio:
                 (["/dev/zero"] if cmd == "pacat" else []), stdout=out))
 
     def close_streams(self):
-        for p in self.streams:
+        for p in self.streams + ([self.watch] if self.watch else []):
             p.terminate()
             p.wait()
         self.streams = []
+        self.watch = None
 
     def streams_alive(self):
         return self.streams and all(p.poll() is None for p in self.streams)
@@ -142,6 +202,7 @@ class CallAudio:
         if not self.streams_alive():
             self.close_streams()
             self.open_streams()
+            self.watch_volume()
         self.tries += 1
         # the ports take a moment to run, the DSP refuses until then
         GLib.timeout_add(400, self.start_dsp)
@@ -150,6 +211,7 @@ class CallAudio:
     def start_dsp(self):
         if not self.wanted() or self.on:
             return False
+        self.set_volume()
         if self.write("stage", STAGE_CALL):
             log.info("call audio on")
             self.on = True
@@ -185,7 +247,7 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     audio = CallAudio()
     loop = GLib.MainLoop()
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)
+    GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)
     try:
         loop.run()
     finally:
