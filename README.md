@@ -35,6 +35,12 @@ See [STATUS.md](STATUS.md). Hardware facts and where each one comes from:
   iio-sensor-proxy to report the accelerometer
   (`/usr/lib/systemd/user/mobi.phosh.Shell.service.d/50-munch-wait-accel.conf`).
   A later login is not delayed.
+- **Mobile network shows up about a minute after boot.** The SDX55 modem has
+  no storage of its own: on every boot the phone copies its firmware from the
+  modem partition and feeds it over PCIe. The partitions with the IMEI and
+  calibration are only read, never written.
+- **With two SIMs, slot 1 is always used.** One SIM works in either slot.
+- **Calls connect but have no sound yet.**
 
 ## Building
 
