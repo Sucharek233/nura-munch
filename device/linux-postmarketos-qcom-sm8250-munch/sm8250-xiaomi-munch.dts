@@ -46,6 +46,16 @@
 		serial0 = &uart6;
 	};
 
+	/* Switches the top amp between the top speaker and the earpiece */
+	earpiece_switch: earpiece-switch {
+		compatible = "simple-audio-mux";
+		mux-gpios = <&tlmm 127 GPIO_ACTIVE_HIGH>;
+		state-labels = "Speaker", "Earpiece";
+		pinctrl-0 = <&earpiece_switch_default>;
+		pinctrl-names = "default";
+		sound-name-prefix = "Top Output";
+	};
+
 	/*
 	 * WCD938x: stock split codec on SoundWire. The phone's microphones
 	 * are analog: main (bottom) on ADC1 / MIC BIAS1, top on ADC4.
@@ -592,9 +602,11 @@
 
 		sound-channel = <0>;
 		sound-name-prefix = "Top Speaker";
-		max-coil-current = <11>;
-		first-boost-trip-lvl = <10>;
-		second-boost-trip-lvl = <5>;
+		/*
+		 * No boost properties: the DC-DC converter stays off until
+		 * there is speaker protection. Stock: max-coil-current 11,
+		 * first/second-boost-trip-lvl 10/5, boost voltage 30/63.
+		 */
 
 		#sound-dai-cells = <0>;
 	};
@@ -608,9 +620,11 @@
 
 		sound-channel = <1>;
 		sound-name-prefix = "Bottom Speaker";
-		max-coil-current = <11>;
-		first-boost-trip-lvl = <10>;
-		second-boost-trip-lvl = <5>;
+		/*
+		 * No boost properties: the DC-DC converter stays off until
+		 * there is speaker protection. Stock: max-coil-current 11,
+		 * first/second-boost-trip-lvl 10/5, boost voltage 30/63.
+		 */
 
 		#sound-dai-cells = <0>;
 	};
@@ -998,6 +1012,10 @@
 	compatible = "qcom,sm8250-sndcard";
 	model = "Xiaomi POCO F4";
 
+	/* top amp output: speaker or earpiece; bottom amp can be turned off */
+	aux-devs = <&earpiece_switch>;
+	pin-switches = "Bottom Speaker Speaker";
+
 	/* stock qcom,audio-routing: mic inputs and their bias supplies */
 	audio-routing = "AMIC1", "MIC BIAS1",
 			"AMIC2", "MIC BIAS2",
@@ -1125,6 +1143,14 @@
 		function = "gpio";
 		drive-strength = <16>;
 		output-low;
+	};
+
+	/* stock spk-sw-gpio: low = speaker, high = earpiece */
+	earpiece_switch_default: earpiece-switch-default-state {
+		pins = "gpio127";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
 	};
 
 	/* stock smartpa_*_active: reset low (running), IRQ pulled up */
