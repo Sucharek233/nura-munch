@@ -6,6 +6,8 @@ channel; mhi_wwan_ctrl exposes that channel as a wwan char device.
 """
 import errno, glob, os, struct, sys, time
 
+DUMP_ONLY = False
+
 FWDIR = "/lib/firmware/qcom/sdx55m"
 
 # Numbering follows the QDU100 table in drivers/accel/qaic/sahara.c.  Where
@@ -131,6 +133,10 @@ class Server:
                 f.write(data)
             log("saved %s (%d of %d bytes)" % (name, take, l))
 
+        # the crashed modem stays put until told to restart
+        log("dump done, resetting the modem")
+        self.send(struct.pack("<2I", 7, 8))
+
     def send(self, data):
         for i in range(0, len(data), WRITE_CHUNK):
             piece = data[i:i + WRITE_CHUNK]
@@ -237,6 +243,9 @@ class Server:
             if cmd == 1:
                 ver, compat, maxlen, mode = struct.unpack("<4I", pkt[8:24])
                 log("HELLO ver=%d compat=%d maxlen=%d mode=%d" % (ver, compat, maxlen, mode))
+                if DUMP_ONLY and mode != 2:
+                    log("no crash dump offered")
+                    return
                 self.send(self.hello_resp(mode))
             elif cmd == 3:
                 img, off, ln = struct.unpack("<3I", pkt[8:20])
@@ -266,6 +275,10 @@ class Server:
             elif cmd == 0x10:
                 a, l = struct.unpack("<2Q", pkt[8:24])
                 self.memory_debug(a, l, True)
+            elif cmd == 8:
+                log("RESET_RESP: the modem restarts")
+                if DUMP_ONLY:
+                    return
             elif cmd == 0xb:
                 log("CMD_READY -> SWITCH_MODE(image tx pending)")
                 self.send(struct.pack("<3I", 0xc, 0xc, 0))
@@ -283,6 +296,9 @@ def wait_for_port():
 
 
 if __name__ == "__main__":
-    path = sys.argv[1] if len(sys.argv) > 1 else wait_for_port()
+    # --dump: collect a crash dump, reset the modem and exit
+    DUMP_ONLY = "--dump" in sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--dump"]
+    path = args[0] if args else wait_for_port()
     log("serving Sahara on %s" % path)
     Server(path).run()

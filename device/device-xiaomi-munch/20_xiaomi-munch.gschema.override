@@ -1,0 +1,3 @@
+# Suspend works here; phosh hides it behind this switch by default.
+[mobi.phosh.shell]
+enable-suspend=true

@@ -1,7 +1,7 @@
 pkgname=munch-modem
 pkgdesc="SDX55 modem bring-up for the Xiaomi POCO F4 (munch)"
 pkgver=1
-pkgrel=2
+pkgrel=3
 _tqftp=1.3
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT AND BSD-3-Clause"
@@ -29,6 +29,9 @@ source="
 	munch-modem-firmware.sh
 	munch-modem-firmware.service
 	munch-modem.service
+	munch-modem-recover.sh
+	munch-modem-recover.service
+	78-munch-modem-recover.rules
 	munch-tqftpserv.service
 	munch-modem-modprobe.conf
 	77-mm-ignore-sdx55-extra.rules
@@ -51,28 +54,32 @@ package() {
 	install -Dm755 "$srcdir/munch-sim-provision" "$d/sim-provision"
 	install -Dm755 "$srcdir/munch-modem-up.sh" "$d/up"
 	install -Dm755 "$srcdir/munch-modem-firmware.sh" "$d/firmware"
+	install -Dm755 "$srcdir/munch-modem-recover.sh" "$d/recover"
 	install -Dm644 "$srcdir"/munch-*.service -t "$pkgdir/usr/lib/systemd/system"
 	install -Dm644 "$srcdir/munch-modem-modprobe.conf" "$pkgdir/usr/lib/modprobe.d/munch-modem.conf"
 	install -Dm644 "$srcdir/modemmanager-after-munch-modem.conf" \
 		"$pkgdir/usr/lib/systemd/system/ModemManager.service.d/50-after-munch-modem.conf"
 	install -Dm644 "$srcdir/80-munch-modem.preset" -t "$pkgdir/usr/lib/systemd/system-preset"
-	install -Dm644 "$srcdir"/77-mm-*.rules -t "$pkgdir/usr/lib/udev/rules.d"
+	install -Dm644 "$srcdir"/7[78]-*.rules -t "$pkgdir/usr/lib/udev/rules.d"
 }
 
 sha512sums="
 1e43ef53633baf8b06132dc84bf8274ab9cf96c7d5c4c99b31d908f03ed6e90fc1a67ade76220ef2ed87eac8be50f5ac2de554ec3a604f026054ba6609364a74  tqftpserv-1.3.tar.gz
 cfd3ab936fde90717527a0357d3bf1a6fdb0848204ee26663ee0658aadd590fdd683f6acbcfbbfd829f657223504aaef271298af27e557935175665bfd59eb0b  tqftpserv-qrtr-instance.patch
-1a4967974ad260c62ba16ddc57d2b9fb95392c2b4df4de8b6ce27ba261c4a550e74afc988211e2370cee789d739ab4f1b5ecb513d6be7ab5e37b82e3dc05a869  munch-sahara-srv.py
+410e739c7d34e4392e4401836db4de4531613d552a7ae0c0a54dadf82e2047cd3346371454fa03f4fa52c879d0cb6a317c288083b6a0a95022d4495e19fcc50b  munch-sahara-srv.py
 c768ce9a067037aa343e9988725229d10efbed38ee79119a448c5cf9cb2cade20ee0e413f088510eb9b609281810f8581b6a1c9101ee3ced9b4eccf843e20bfa  munch-efs-srv.py
 1982aa1e0f512bced068d8be1ec547e5d46dd017010ea546f366a776c24a5f88c39bfca60fe6be0f40a07de2dc4a0bb90f0984c9011048615a4d1333f46b8057  munch-sim-provision
 f20244275f4b15b97f1803543fd7988f7c26caba9f9e06e4e867f83840610f5592781abd290fa8faab188cd058dbb50c341ca7b98742f3ae4c9f76fb6c9c2cf6  munch-modem-up.sh
 acaf7059c21ea6ed08efa5e8c7d123ed5b4068508d27f1d18376080b6934a152b39ef56228fb50414b2d6a02b1595d3d80a3a4be2e27aa0b2d4f4f4c0c5315d6  munch-modem-firmware.sh
 320a0821bf07062dec543aac9f1ff62a6791038e2cb0b8265cc88b7b80e4e6d04ce86709657863735e63c2593d40300bbdc7615b0f2ac2976eadf089d7697ea2  munch-modem-firmware.service
 32441c3fe6d8a4c89cd0b6868c3e9039a070c9d8716e972068ea692573205c6905bc304a29a134ffa4247517eced8d78bce8e90e35b211345965f64ddf8270e6  munch-modem.service
+a17290b8d40ccfdf64456e8ebf163ff1f1cba543d4d486098d5e7638a741b61189ae00636d2b43c6d39590e972b5f5870a417052d73ad06413730bfa9622c6b4  munch-modem-recover.sh
+44d92c570e256693955a26a71bae614b1732a58024f8ccdb3b9a11b5eeb301a9ff905d0e43631d3c946250f28166db70c6210e8deebfd2e127c0b884a31790f3  munch-modem-recover.service
+99630c27b18a1a01c92f21a215a260b35b83e6fe62a9a9768f2b77e38fad0b6bcb5fd9c4a19d8b27ec0cfd9b3ccd9eee68d4f69480fcd0e63c8589379c42b179  78-munch-modem-recover.rules
 4f593ca3a503d9c7acf6dc8079da315498f5fa78e344f457bf371f9aebf473908040fe15a9dae507d010049b67039c73f24a75a26709a57706324b20149decfd  munch-tqftpserv.service
 8dd57e6ee42d50cf1ca08062cee699913189337b654a7a9dd3d9a5f566eccf8f01a0d49fa7b9a642b47df7af2a4eaded184730c58b64e3b6df9b9e47983dab51  munch-modem-modprobe.conf
 0510620cced157d0fe0b0e1a12b086f004da1b0bb35f7d94732e640f4918fbcca2f6ec432d3cb263772185e702886b3167e50be7170f1d44ebf2be6991c27223  77-mm-ignore-sdx55-extra.rules
 2692d0873894d6623ba7dc11214f4b723d663d756c6d933b980ff4c745aa453a8df41ca51cb7fd70adf1b2a9f8210dbebf8b71edd530d129da11b6662cebab98  77-mm-sdx55-qrtr.rules
 e7b5d0ef8fabe17d9008c6cbdfe46e5a528b10b34c21c30debb7d1f68941ba26f7ea088df6a367d91802893885681465f45979b84d92a5356756eda1d8e3c43e  80-munch-modem.preset
-87ed711864e20da7436fd4fa3881b9e720edbc109c3f41a8fb2f86d5f4c595c2232d2bb49e4d4400ea51b7c973327c029957f5972188c0880e451bb3ca769063  modemmanager-after-munch-modem.conf
+90547fda166d4f22dd70e4dcedad9b6c9b06fb2761b9031c9e9464939acc20902de855d2f215def46b2d84f0162ee1974ebd1ebc11dce8b834b1e3079ef7125c  modemmanager-after-munch-modem.conf
 "

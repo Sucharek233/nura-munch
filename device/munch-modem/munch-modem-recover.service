@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart the SDX55 modem after a crash
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/munch-modem/recover
+TimeoutStartSec=180
+UMask=0077

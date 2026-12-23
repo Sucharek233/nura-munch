@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=9
+pkgrel=10
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -34,6 +34,8 @@ source="
 	81-libssc-xiaomi-munch.rules
 	munch-wait-accel.sh
 	phosh-wait-accel.conf
+	iio-sensor-proxy-restart.conf
+	20_xiaomi-munch.gschema.override
 	ucm/munch.conf
 	ucm/HiFi.conf
 "
@@ -67,6 +69,14 @@ package() {
 	install -Dm644 "$srcdir/phosh-wait-accel.conf" \
 		"$pkgdir/usr/lib/systemd/user/mobi.phosh.Shell.service.d/50-munch-wait-accel.conf"
 
+	# iio-sensor-proxy: come back after the SLPI restarted
+	install -Dm644 "$srcdir/iio-sensor-proxy-restart.conf" \
+		"$pkgdir/usr/lib/systemd/system/iio-sensor-proxy.service.d/50-munch-restart.conf"
+
+	# phosh: allow suspend from the power menu
+	install -Dm644 "$srcdir/20_xiaomi-munch.gschema.override" -t \
+		"$pkgdir/usr/share/glib-2.0/schemas"
+
 	# ALSA UCM: speakers (card "Xiaomi POCO F4", driver sm8250)
 	install -Dm644 "$srcdir/munch.conf" \
 		"$pkgdir/usr/share/alsa/ucm2/Xiaomi/munch/munch.conf"
@@ -78,7 +88,7 @@ package() {
 }
 
 sha512sums="
-a8e310eb6d30655073c707650fe8006fb47d03262f771323e3898ff1d2026ca945d00d7c32e382cd471f0d21856613d5ee60b53c87343e12179206acabea8da3  deviceinfo
+9aaef3c41133c5c254bbaee0c6dd4e2322bc0cf50cf4ec882f091e6aaea8c247c52ea29dfbdaff2472afc2e23d8003a5483b8d98bda707e6b2fbea3a3e599a95  deviceinfo
 c535c211a6d594605e0e2af3536e457b4b6a4b833f26efda4dbd514597d080393a621338c274173f4633eadefc0c2ae830f7ceaa4cbe56a1e6715ff825af18f1  modules-initfs
 8337e611d25e310773a2183e5af56168ec29b09e01a2a3e09c0315b06b8b2a731b218710c4e6ba2c1d6d77a7d28aaf36b14ac29deccb3d78d58b864450804545  80-device-xiaomi-munch.preset
 484633681cf20c90a8b5ecc1912981a763c09b166be099800d71e62d7298fd59df598f37aa0b42c06f9265308f26e7cbb464be890739b78dee01504e935809c7  munch-sensors-registry.service
@@ -87,6 +97,8 @@ c535c211a6d594605e0e2af3536e457b4b6a4b833f26efda4dbd514597d080393a621338c274173f
 d7e3fed62e01d4d312051f35a169c79fb2b94b6510dbcf878466faa27b2a393e5fc076f47b373f0aaf104df7e0405f72b5e223176463e4ee3f73b175dc62f231  81-libssc-xiaomi-munch.rules
 33b553b1722563a1afb83b5b3ee0032c48bf62b967e63b9b2af9f1d614e10edf1b9c18a93beec13b9cbfc0ef36cbc64cf72ff52ae3f7fc5636928ba1f30bf8e2  munch-wait-accel.sh
 3abe85084e47c7370e80f81092b2943acc68dd67f57ec4b03daedd13ba3b236286fa740ec62554746c48bfd98ff8a0f3ab9f8b24b3b685fb5d18d98291ca0dd4  phosh-wait-accel.conf
+00290b8af4f30a859292bfafb3778e9fdcf8e9050f414ce19e40f97a488b5ae0668beb8c75ef88e049908aa7421ad016941b549034da99ff65e175cda40ba336  iio-sensor-proxy-restart.conf
+2fc58e8a7232ba49279d16df6a3495084045fb70cf474965631d511ef112ec2ace2104a1416021303380ccf533bef30b745ac997daff719836084cf1b18ac87d  20_xiaomi-munch.gschema.override
 110a289b51746c93cfa414ad5b70a5a4cefe4c0cc49bff1347224e4a8df894880ecbcee6ed517ec376c414f3475b27b8b5cfe87fecb3e68d1a83433b274198eb  munch.conf
 2db1e310bf7e231a0a6d091f656c545abf31ef97bf259d4bd5c1d45d0c42edda2dcbb92b2002843b25f9286a1c8bd28f25001aba5460a31fa59f225a24019bc5  HiFi.conf
 "

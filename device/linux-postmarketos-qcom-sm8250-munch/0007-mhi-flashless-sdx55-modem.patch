@@ -3,7 +3,9 @@ Subject: [PATCH] bus: mhi: support the flashless SDX55 next to SM8250
 
 Taken from the POCO F3 (alioth) port: SDX55 bring-up by @cancelledbit,
 https://github.com/cancelledbit/alioth-modem. Rebased from 7.2 to 7.3;
-added: stop the event ring poller before the rings are freed.
+added: stop the event ring poller before the rings are freed; leave receive
+buffers to the client drivers, which own them since 7.3 (double free when
+the modem died); do not wait for a dead modem on removal.
 ---
 diff -ruN a/drivers/bus/mhi/common.h b/drivers/bus/mhi/common.h
 --- a/drivers/bus/mhi/common.h	2026-12-10 13:56:53.000000000 +0100
@@ -303,7 +305,7 @@ diff -ruN a/drivers/bus/mhi/host/internal.h b/drivers/bus/mhi/host/internal.h
  void mhi_uevent_notify(struct mhi_controller *mhi_cntrl, enum mhi_ee_type ee);
 diff -ruN a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
 --- a/drivers/bus/mhi/host/main.c	2026-12-10 13:56:53.000000000 +0100
-+++ b/drivers/bus/mhi/host/main.c	2026-12-23 02:03:30.983280591 +0100
++++ b/drivers/bus/mhi/host/main.c	2026-12-23 03:51:36.904539510 +0100
 @@ -437,6 +437,9 @@
  
  irqreturn_t mhi_irq_handler(int irq_number, void *dev)
@@ -476,22 +478,7 @@ diff -ruN a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
  			break;
  		}
  
-@@ -1539,8 +1661,12 @@
- 		mhi_del_ring_element(mhi_cntrl, buf_ring);
- 		mhi_del_ring_element(mhi_cntrl, tre_ring);
- 
--		result.buf_addr = buf_info->cb_buf;
--		mhi_chan->xfer_cb(mhi_chan->mhi_dev, &result);
-+		if (mhi_chan->pre_alloc) {
-+			kfree(buf_info->cb_buf);
-+		} else {
-+			result.buf_addr = buf_info->cb_buf;
-+			mhi_chan->xfer_cb(mhi_chan->mhi_dev, &result);
-+		}
- 	}
- }
- 
-@@ -1601,6 +1727,12 @@
+@@ -1601,6 +1723,12 @@
  }
  EXPORT_SYMBOL_GPL(mhi_prepare_for_transfer);
  
@@ -506,7 +493,7 @@ diff -ruN a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
  	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
 diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
 --- a/drivers/bus/mhi/host/pci_generic.c	2026-12-10 13:56:53.000000000 +0100
-+++ b/drivers/bus/mhi/host/pci_generic.c	2026-12-23 02:03:30.983280591 +0100
++++ b/drivers/bus/mhi/host/pci_generic.c	2026-12-23 03:51:36.904539510 +0100
 @@ -8,12 +8,24 @@
   * Copyright (C) 2020 Linaro Ltd <loic.poulain@linaro.org>
   */
@@ -1044,15 +1031,23 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  
  	return err;
  }
-@@ -1490,6 +1824,7 @@
+@@ -1490,9 +1824,14 @@
  	if (!pdev->is_virtfn)
  		timer_delete_sync(&mhi_pdev->health_check_timer);
  	cancel_work_sync(&mhi_pdev->recovery_work);
 +	cancel_work_sync(&mhi_pdev->mission_mode_work);
  
  	if (test_and_clear_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status)) {
- 		mhi_power_down(mhi_cntrl, true);
-@@ -1504,6 +1839,7 @@
+-		mhi_power_down(mhi_cntrl, true);
++		/*
++		 * A crashed modem has already reset itself and answers no MHI
++		 * reset; waiting for one takes most of a minute.
++		 */
++		mhi_power_down(mhi_cntrl, mhi_cntrl->ee == MHI_EE_AMSS);
+ 		mhi_unprepare_after_power_down(mhi_cntrl);
+ 	}
+ 
+@@ -1504,6 +1843,7 @@
  		mhi_soc_reset(mhi_cntrl);
  
  	mhi_unregister_controller(mhi_cntrl);
@@ -1060,7 +1055,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  }
  
  static void mhi_pci_shutdown(struct pci_dev *pdev)
-@@ -1641,7 +1977,8 @@
+@@ -1641,7 +1981,8 @@
  		goto pci_suspend; /* Nothing to do at MHI level */
  
  	/* Transition to M3 state */
@@ -1070,7 +1065,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  	if (err) {
  		dev_err(&pdev->dev, "failed to suspend device: %d\n", err);
  		clear_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status);
-@@ -1704,6 +2041,45 @@
+@@ -1704,6 +2045,45 @@
  	return 0;
  }
  
@@ -1116,7 +1111,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static int  __maybe_unused mhi_pci_suspend(struct device *dev)
  {
  	pm_runtime_disable(dev);
-@@ -1764,6 +2140,305 @@
+@@ -1764,6 +2144,305 @@
  #endif
  };
  
@@ -1422,7 +1417,7 @@ diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generi
  static struct pci_driver mhi_pci_driver = {
  	.name		= "mhi-pci-generic",
  	.id_table	= mhi_pci_id_table,
-@@ -1774,7 +2449,37 @@
+@@ -1774,7 +2453,37 @@
  	.driver.pm	= &mhi_pci_pm_ops,
  	.sriov_configure = pci_sriov_configure_simple,
  };

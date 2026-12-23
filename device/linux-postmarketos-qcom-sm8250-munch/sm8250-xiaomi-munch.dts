@@ -833,6 +833,13 @@
 	status = "okay";
 
 	pcie@0 {
+		/*
+		 * The modem pulls WAKE# when it needs us while suspended: to
+		 * store its settings (it crashes if nobody answers), or for a
+		 * call or SMS. The PCI core looks for the GPIO on the port.
+		 */
+		wake-gpios = <&tlmm 87 GPIO_ACTIVE_LOW>;
+
 		wwan@0 {
 			compatible = "qcom,sdx55m", "pci17cb,0306";
 			reg = <0x10000 0x0 0x0 0x0 0x0>;
