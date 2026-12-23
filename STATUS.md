@@ -8,7 +8,7 @@ Legend: ✅ works on device · 🧪 built, untested · 🚧 in progress · ❌ n
 | M1 | Boot with a munch-native DTS (no alioth DTS) | ✅ boots; GPU, display, touch, Wi-Fi, BT, USB gadget + host |
 | M2 | Display (L11R panel driver) + touch | ✅ native L11R panel driver (0004) at 120 Hz; touch on FT3658U id (0005); screen off/on OK. 🚧 60 Hz: phosh reverts to 120 Hz on apply |
 | M3 | Battery: BQ27Z561 fuel gauge, munch charge limits | 🚧 fuel gauge reads; PD negotiates 9 V/3 A but charging is still slow (~0.7 A into the battery) even with the 0003 TCPM input-limit patch; fast charge capped at 1.5 A; no charge pumps (67 W) |
-| M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ✅ both amps play (left=top, right=bottom) via mainline tfa987x + sm8250 sndcard; UCM "Speaker" sink in PulseAudio; sound good in phosh; crackle only at 90-100% (no limiter: consider lower amp gain or a limiter). No speaker protection (Android runs it in the DSP); mics, earpiece switch pending |
+| M4 | Speakers: 2× TFA9874 on TERT MI2S, UCM | ✅ both amps play (left=top, right=bottom) via mainline tfa987x + sm8250 sndcard; UCM "Speaker" sink in PulseAudio; sound good in phosh; crackle only at 90-100% (no limiter: consider lower amp gain or a limiter). No speaker protection (Android runs it in the DSP); mics: WCD938x on SoundWire, main mic (AMIC1/ADC1) as UCM "Mic" source, top mic (AMIC5/ADC4) verified but not exposed yet; earpiece pending |
 | M5 | Haptics: AW86927 | ✅ 170 Hz drive + feedbackd theme, taps felt everywhere |
 | M6 | Sensors via SLPI (munch sensor registry) | ✅ accel (auto-rotate), light, compass; 🚧 proximity: SSC exposes no proximity sensor (TCS3701 prox not coming up) |
 | M7 | Modem (SDX55) data/voice, GPS | ❌ |
