@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=13
+pkgrel=14
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -51,6 +51,7 @@ source="
 	0006-asoc-tfa987x-boost-fixes-and-gain-control.patch
 	0007-mhi-flashless-sdx55-modem.patch
 	0008-misc-fastrpc-freeze-in-place.patch
+	0009-call-audio-mhi-satellite-q6voice.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -89,8 +90,8 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-23bd0c3f49d526313bf9466311a4ff1b200d98118f2b8ec3382c0071f58a3f166fd7502051e1800cbcaf78709a1882ba0a9bb236992d98c3ea044366a388b03a  config-postmarketos-qcom-sm8250-munch.aarch64
-362735af3582c387436f8080072a6ed6a18cd341cd5171044da5ae6b32efd07b063239d9ad476f4dc416549995325d0d46a6726624ad1c93c747f06c32a62bdd  sm8250-xiaomi-munch.dts
+9636f83b35433d009fe71a8d3259be886ab385a34d49f14f9221dccd648b07f24a430a12f506b427a463ab5825b531328c4739b1666bdf1d160087144daa6c75  config-postmarketos-qcom-sm8250-munch.aarch64
+7187685e115202d4a28d684c730e87ab32fcd18430f802a1f65c2719826fc1cb9d785827902264752b8c4b6288623a5c8bfb921b7cb3a85d9d2d4fe528655d69  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
@@ -99,4 +100,5 @@ f50f110396df6dc7d8007d9ebce88b4ae79a1d44c98d24a5119fd8f5567ff200db761f2b6c8a59bd
 eb59b184ff252cf142260a75c128de54c9ff5064c9b3aeaeccc0259837eeb298c6099481877544f4ec2b911c5feb7824b290beb9dba5760e7c530092f45f9f35  0006-asoc-tfa987x-boost-fixes-and-gain-control.patch
 3796849a37fa2e5ab616548425d8aedd74364dc4018d132fada19701d7288a2baf6e5d800d383ce08daac4fb5178c135f2869e8b8e9a97d66d8e88d3232f136d  0007-mhi-flashless-sdx55-modem.patch
 214a24428c681c7ea41afe615f47a3df55785e40f33629b2d7ff65889f01d774640eaf29d25d227f319146232f3aecc3b2dfedd798f022e73ce6916c5e2098fd  0008-misc-fastrpc-freeze-in-place.patch
+55fd46713d77bc3b9cc52610c626760bf79aef73ea45d1771cd431908020ed5d3e9dc63a3ffb69531e7dc85e5069528fcfa0c15156d9b0b69cccbac1362f9631  0009-call-audio-mhi-satellite-q6voice.patch
 "

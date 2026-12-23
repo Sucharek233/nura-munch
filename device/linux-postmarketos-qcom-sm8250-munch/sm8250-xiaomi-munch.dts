@@ -242,6 +242,35 @@
 &adsp {
 	firmware-name = "qcom/sm8250/xiaomi/munch/adsp.mbn";
 	status = "okay";
+
+	glink-edge {
+		apr {
+			/* voice services: the sound of calls */
+			service@9 {
+				compatible = "qcom,q6mvm";
+				reg = <APR_SVC_ADSP_MVM>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				voice {
+					compatible = "qcom,q6voice";
+					/* the audio PD's, as for q6asm */
+					iommus = <&apps_smmu 0x1801 0x0>;
+				};
+			};
+
+			service@a {
+				compatible = "qcom,q6cvs";
+				reg = <APR_SVC_ADSP_CVS>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+			};
+
+			service@b {
+				compatible = "qcom,q6cvp";
+				reg = <APR_SVC_ADSP_CVP>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+			};
+		};
+	};
 };
 
 &apps_rsc {

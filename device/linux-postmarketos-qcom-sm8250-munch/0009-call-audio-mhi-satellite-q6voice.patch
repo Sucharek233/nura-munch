@@ -1,0 +1,2033 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] call audio: MHI satellite and voice services of the ADSP
+
+The sound of a call never passes through the host. The SDX55 and the audio
+DSP exchange it over MHI channels the DSP runs itself and a shared piece of
+memory. Two drivers for the parts the DSP needs the host for:
+
+- mhi_satellite answers the DSP on the "mhi_sat" GLINK channel and manages its
+  channels, event ring and mappings on the modem's side
+- q6voice sets up the shared memory and the voice sessions
+
+Based on the call audio of hakios-alioth by Otavio Henrique and the hakios
+port to the Mi 10 (BSD-2-Clause), rewritten for Linux.
+---
+diff -ruN a/drivers/bus/mhi/host/Kconfig b/drivers/bus/mhi/host/Kconfig
+--- a/drivers/bus/mhi/host/Kconfig	2026-12-23 21:34:27.563040838 +0100
++++ b/drivers/bus/mhi/host/Kconfig	2026-12-23 21:34:27.635040338 +0100
+@@ -29,3 +29,13 @@
+ 	  This driver provides MHI PCI controller driver for devices such as
+ 	  Qualcomm SDX55 based PCIe modems.
+ 
++
++config MHI_SATELLITE
++	tristate "MHI satellite for the audio DSP"
++	depends on MHI_BUS
++	depends on PCI
++	depends on RPMSG
++	help
++	  Lets the audio DSP of a Qualcomm SoC exchange the sound of calls with
++	  an external modem on its own. Needed for call audio on phones with an
++	  SM8250 and an SDX55.
+diff -ruN a/drivers/bus/mhi/host/Makefile b/drivers/bus/mhi/host/Makefile
+--- a/drivers/bus/mhi/host/Makefile	2026-12-23 21:34:27.563040838 +0100
++++ b/drivers/bus/mhi/host/Makefile	2026-12-23 21:34:27.635040338 +0100
+@@ -4,3 +4,6 @@
+ 
+ obj-$(CONFIG_MHI_BUS_PCI_GENERIC) += mhi_pci_generic.o
+ mhi_pci_generic-y += pci_generic.o
++
++obj-$(CONFIG_MHI_SATELLITE) += mhi_satellite.o
++mhi_satellite-y += satellite.o
+diff -ruN a/drivers/bus/mhi/host/internal.h b/drivers/bus/mhi/host/internal.h
+--- a/drivers/bus/mhi/host/internal.h	2026-12-23 21:34:27.563040838 +0100
++++ b/drivers/bus/mhi/host/internal.h	2026-12-23 21:34:27.635040338 +0100
+@@ -287,6 +287,7 @@
+ 	bool lpm_notify;
+ 	bool configured;
+ 	bool offload_ch;
++	bool offload_cmd;	/* another processor asked for a command */
+ 	bool pre_alloc;
+ 	bool wake_capable;
+ };
+diff -ruN a/drivers/bus/mhi/host/main.c b/drivers/bus/mhi/host/main.c
+--- a/drivers/bus/mhi/host/main.c	2026-12-23 21:34:27.563040838 +0100
++++ b/drivers/bus/mhi/host/main.c	2026-12-23 21:34:27.635040338 +0100
+@@ -802,7 +802,8 @@
+ 	chan = MHI_TRE_GET_CMD_CHID(cmd_pkt);
+ 
+ 	if (chan < mhi_cntrl->max_chan &&
+-	    mhi_cntrl->mhi_chan[chan].configured) {
++	    (mhi_cntrl->mhi_chan[chan].configured ||
++	     mhi_cntrl->mhi_chan[chan].offload_cmd)) {
+ 		mhi_chan = &mhi_cntrl->mhi_chan[chan];
+ 		write_lock_bh(&mhi_chan->lock);
+ 		mhi_chan->ccs = MHI_TRE_GET_EV_CODE(tre);
+@@ -1760,3 +1761,128 @@
+ 	return 0;
+ }
+ EXPORT_SYMBOL_GPL(mhi_get_channel_doorbell_offset);
++
++/*
++ * Channels run by another processor. The device reads where the real context
++ * is from the entry in our table.
++ */
++#define MHI_CTXT_TYPE_GENERIC	0xa
++#define MHI_OFFLOAD_TIMEOUT_MS	5000
++
++struct mhi_generic_ctxt {
++	__le32 reserved0;
++	__le32 type;
++	__le32 reserved1;
++
++	__le64 base __packed __aligned(4);
++	__le64 size __packed __aligned(4);
++	__le64 reserved[2] __packed __aligned(4);
++};
++
++static_assert(sizeof(struct mhi_generic_ctxt) == sizeof(struct mhi_chan_ctxt));
++static_assert(sizeof(struct mhi_generic_ctxt) == sizeof(struct mhi_event_ctxt));
++
++/* The host may have the channel itself */
++static bool mhi_chan_is_ours(struct mhi_chan *mhi_chan)
++{
++	return mhi_chan->configured && !mhi_chan->offload_ch;
++}
++
++static bool mhi_offload_possible(struct mhi_controller *mhi_cntrl)
++{
++	return mhi_cntrl->mhi_ctxt && mhi_cntrl->ee == MHI_EE_AMSS &&
++	       !MHI_PM_IN_ERROR_STATE(mhi_cntrl->pm_state);
++}
++
++int mhi_offload_event_ring(struct mhi_controller *mhi_cntrl)
++{
++	int i;
++
++	for (i = 0; i < mhi_cntrl->total_ev_rings; i++)
++		if (mhi_cntrl->mhi_event[i].offload_ev)
++			return i;
++	return -ENODEV;
++}
++EXPORT_SYMBOL_GPL(mhi_offload_event_ring);
++
++int mhi_offload_update_ctxt(struct mhi_controller *mhi_cntrl, bool is_er,
++			    u32 id, dma_addr_t base, u64 size)
++{
++	struct mhi_generic_ctxt ctxt = {
++		.type = cpu_to_le32(MHI_CTXT_TYPE_GENERIC),
++		.base = cpu_to_le64(base),
++		.size = cpu_to_le64(size),
++	};
++	void *entry;
++
++	if (!mhi_offload_possible(mhi_cntrl))
++		return -ENODEV;
++
++	if (is_er) {
++		if (id >= mhi_cntrl->total_ev_rings ||
++		    !mhi_cntrl->mhi_event[id].offload_ev)
++			return -EINVAL;
++		entry = &mhi_cntrl->mhi_ctxt->er_ctxt[id];
++	} else {
++		if (id >= mhi_cntrl->max_chan ||
++		    mhi_chan_is_ours(&mhi_cntrl->mhi_chan[id]))
++			return -EINVAL;
++		entry = &mhi_cntrl->mhi_ctxt->chan_ctxt[id];
++	}
++
++	memcpy(entry, &ctxt, sizeof(ctxt));
++	/* has to be there before the start command or a doorbell */
++	dma_wmb();
++	return 0;
++}
++EXPORT_SYMBOL_GPL(mhi_offload_update_ctxt);
++
++int mhi_offload_chan_cmd(struct mhi_controller *mhi_cntrl, u32 chan,
++			 enum mhi_offload_cmd cmd)
++{
++	static const enum mhi_cmd_type types[] = {
++		[MHI_OFFLOAD_RESET] = MHI_CMD_RESET_CHAN,
++		[MHI_OFFLOAD_STOP] = MHI_CMD_STOP_CHAN,
++		[MHI_OFFLOAD_START] = MHI_CMD_START_CHAN,
++	};
++	struct mhi_chan *mhi_chan;
++	int ret;
++
++	if (chan >= mhi_cntrl->max_chan)
++		return -EINVAL;
++	mhi_chan = &mhi_cntrl->mhi_chan[chan];
++	if (mhi_chan_is_ours(mhi_chan))
++		return -EBUSY;
++	if (!mhi_offload_possible(mhi_cntrl))
++		return -ENODEV;
++
++	mutex_lock(&mhi_chan->mutex);
++
++	ret = mhi_device_get_sync(mhi_cntrl->mhi_dev);
++	if (ret)
++		goto out_unlock;
++	mhi_cntrl->runtime_get(mhi_cntrl);
++
++	write_lock_irq(&mhi_chan->lock);
++	mhi_chan->chan = chan;
++	mhi_chan->ccs = MHI_EV_CC_INVALID;
++	mhi_chan->offload_cmd = true;
++	write_unlock_irq(&mhi_chan->lock);
++	reinit_completion(&mhi_chan->completion);
++
++	ret = mhi_send_cmd(mhi_cntrl, mhi_chan, types[cmd]);
++	if (!ret) {
++		if (!wait_for_completion_timeout(&mhi_chan->completion,
++				msecs_to_jiffies(MHI_OFFLOAD_TIMEOUT_MS)))
++			ret = -ETIMEDOUT;
++		else if (mhi_chan->ccs != MHI_EV_CC_SUCCESS)
++			ret = -EIO;
++	}
++
++	mhi_cntrl->runtime_put(mhi_cntrl);
++	mhi_device_put(mhi_cntrl->mhi_dev);
++out_unlock:
++	mutex_unlock(&mhi_chan->mutex);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mhi_offload_chan_cmd);
+diff -ruN a/drivers/bus/mhi/host/pci_generic.c b/drivers/bus/mhi/host/pci_generic.c
+--- a/drivers/bus/mhi/host/pci_generic.c	2026-12-23 21:34:27.563040838 +0100
++++ b/drivers/bus/mhi/host/pci_generic.c	2026-12-23 21:34:27.635040338 +0100
+@@ -519,6 +519,26 @@
+  * The extra SAHARA pair is how the SBL asks for those images; stock DT
+  * declares the same two channels with an SBL-only ee mask.
+  */
++#define SDX55_ER_DSP	4
++#define SDX55_ER_HW_UL	5
++#define SDX55_ER_HW_DL	6
++
++#define MHI_CHANNEL_CONFIG_OFFLOAD(ch_num, ch_name, direction) \
++	{						\
++		.num = ch_num,				\
++		.name = ch_name,			\
++		.num_elements = 32,			\
++		.event_ring = SDX55_ER_DSP,		\
++		.dir = direction,			\
++		.ee_mask = BIT(MHI_EE_AMSS),		\
++		.doorbell = MHI_DB_BRST_DISABLE,	\
++		.offload_channel = true,		\
++	}
++#define MHI_CHANNEL_CONFIG_OFFLOAD_UL(ch_num, ch_name) \
++	MHI_CHANNEL_CONFIG_OFFLOAD(ch_num, ch_name, DMA_TO_DEVICE)
++#define MHI_CHANNEL_CONFIG_OFFLOAD_DL(ch_num, ch_name) \
++	MHI_CHANNEL_CONFIG_OFFLOAD(ch_num, ch_name, DMA_FROM_DEVICE)
++
+ static const struct mhi_channel_config mhi_qcom_sdx55_fusion_channels[] = {
+ 	MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 32, 0),
+ 	MHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 256, 0),
+@@ -539,13 +559,14 @@
+ 	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 32, 0),
+ 	MHI_CHANNEL_CONFIG_DL_AUTOQUEUE(21, "IPCR", 32, 0),
+ 	/*
+-	 * The modem's own voice audio channels.  Downstream never lets the host
+-	 * near them: mhi_satellite hands the pair straight to the ADSP, which
+-	 * then runs the call through q6voice.  Mainline has neither, so take
+-	 * them here and find out what the channel actually carries.
++	 * Not for the host: the audio DSP runs these itself during calls, with
++	 * the help of mhi_satellite.  It may take others that aren't listed
++	 * here (such as 80/81, AUDIO_VOICE_0) as well.
+ 	 */
+-	MHI_CHANNEL_CONFIG_UL(80, "AUDIO_VOICE_0", 32, 0),
+-	MHI_CHANNEL_CONFIG_DL(81, "AUDIO_VOICE_0", 32, 0),
++	MHI_CHANNEL_CONFIG_OFFLOAD_UL(50, "ADSP_0"),
++	MHI_CHANNEL_CONFIG_OFFLOAD_DL(51, "ADSP_0"),
++	MHI_CHANNEL_CONFIG_OFFLOAD_UL(70, "ADSP_1"),
++	MHI_CHANNEL_CONFIG_OFFLOAD_DL(71, "ADSP_1"),
+ 	/*
+ 	 * Data path, last on purpose: sdx_data=0 drops these two channels and
+ 	 * their two rings by shortening the counts.  The modem is a "Fusion"
+@@ -554,8 +575,8 @@
+ 	 * up before it will answer DMS SetOperatingMode(online) with anything
+ 	 * but DeviceNotReady.  Stock DT declares them as mhi_chan@100/101.
+ 	 */
+-	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 128, 2),
+-	MHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 128, 3),
++	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 128, SDX55_ER_HW_UL),
++	MHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0", 128, SDX55_ER_HW_DL),
+ };
+ 
+ /*
+@@ -563,6 +584,27 @@
+  * MSI vector 0 (shared with BHI) because the modem never raises the higher
+  * vectors on this board.
+  */
++#define SDX55_EVENT_CONFIG_UNUSED \
++	{					\
++		.num_elements = 32,		\
++		.irq = 0,			\
++		.priority = 1,			\
++		.mode = MHI_DB_BRST_DISABLE,	\
++		.data_type = MHI_ER_DATA,	\
++	}
++
++#define SDX55_EVENT_CONFIG_HW_DATA(irq_num, el_count, ch_num) \
++	{					\
++		.num_elements = el_count,	\
++		.irq_moderation_ms = 1,		\
++		.irq = irq_num,			\
++		.priority = 1,			\
++		.mode = MHI_DB_BRST_DISABLE,	\
++		.data_type = MHI_ER_DATA,	\
++		.hardware_event = true,		\
++		.channel = ch_num,		\
++	}
++
+ static struct mhi_event_config mhi_qcom_sdx55_fusion_events[] = {
+ 	{
+ 		.num_elements = 256,
+@@ -592,9 +634,26 @@
+ 		.client_managed = false,
+ 		.offload_channel = false,
+ 	},
+-	/* the two data rings, dropped along with the channels when sdx_data=0 */
+-	MHI_EVENT_CONFIG_HW_DATA(2, 1024, 100),
+-	MHI_EVENT_CONFIG_HW_DATA(3, 2048, 101),
++	/*
++	 * Nothing uses these two, but the audio DSP's ring is number 4 on every
++	 * phone with this pair of chips.
++	 */
++	SDX55_EVENT_CONFIG_UNUSED,
++	SDX55_EVENT_CONFIG_UNUSED,
++	{
++		/* SDX55_ER_DSP, neither memory nor interrupt of ours */
++		.num_elements = 32,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.offload_channel = true,
++	},
++	/*
++	 * The two data rings, dropped along with the channels when sdx_data=0.
++	 * They keep the interrupts they had before the ones above.
++	 */
++	SDX55_EVENT_CONFIG_HW_DATA(3, 1024, 100),
++	SDX55_EVENT_CONFIG_HW_DATA(4, 2048, 101),
+ };
+ 
+ /*
+diff -ruN a/drivers/bus/mhi/host/satellite.c b/drivers/bus/mhi/host/satellite.c
+--- a/drivers/bus/mhi/host/satellite.c	1970-01-01 01:00:00.000000000 +0100
++++ b/drivers/bus/mhi/host/satellite.c	2026-12-23 21:34:27.631040366 +0100
+@@ -0,0 +1,675 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * MHI satellite: lets the audio DSP run its own channels to the modem
++ *
++ * During a call the modem and the ADSP exchange the speech directly. The DSP
++ * rings the modem's doorbells itself, but it can't reach the MHI context
++ * tables, the command ring or the modem's IOMMU, so it asks the host over the
++ * "mhi_sat" GLINK channel to do that for it.
++ *
++ * The messages and the order they go in were learned from the call audio work
++ * for hakios-alioth by Otávio Henrique.
++ */
++
++#include <linux/bitmap.h>
++#include <linux/dma-mapping.h>
++#include <linux/ioport.h>
++#include <linux/list.h>
++#include <linux/mhi.h>
++#include <linux/mhi_satellite.h>
++#include <linux/mm.h>
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/pci.h>
++#include <linux/rpmsg.h>
++#include <linux/slab.h>
++#include <linux/workqueue.h>
++
++#define SAT_VERSION_MAJOR	1
++#define SAT_VERSION_MINOR	0
++#define SAT_NO_SEQ		0xffff
++
++/* message kinds */
++#define SAT_MSG_CMD		0x0c
++#define SAT_MSG_EVT		0x0e
++
++/* element types */
++#define SAT_CMD_CHAN_RESET	0x10
++#define SAT_CMD_CHAN_STOP	0x11
++#define SAT_CMD_CHAN_START	0x12
++#define SAT_EVT_STATE		0x20
++#define SAT_EVT_COMPLETION	0x21
++#define SAT_EVT_EE		0x40
++#define SAT_CMD_CTXT_UPDATE	0x64
++#define SAT_CMD_IOMMU_MAP	0x65
++#define SAT_EVT_CONFIG		0x6e
++#define SAT_CMD_SYS_ERR		0xff
++
++#define SAT_STATE_M0		2
++#define SAT_STATE_SYS_ERR	4
++#define SAT_EE_AMSS		2
++
++#define SAT_MAX_ELEMENTS	16
++#define SAT_MAX_CHAN		256
++#define SAT_MAX_MSG		SZ_4K
++
++struct sat_hdr {
++	__le16 major;
++	__le16 minor;
++	__le16 kind;
++	__le16 seq;
++	__le16 reply_seq;
++	__le16 payload_size;
++	__le32 dev_id;
++	u8 reserved[8];
++} __packed;
++
++struct sat_element {
++	__le64 ptr;
++	__le32 dword[2];
++} __packed;
++
++struct sat_packet {
++	struct list_head node;
++	size_t len;
++	u8 data[] __counted_by(len);
++};
++
++struct sat_map {
++	struct list_head node;
++	phys_addr_t phys;
++	size_t size;
++	dma_addr_t iova;
++};
++
++static struct mhi_sat {
++	struct mutex lock;	/* all but the receive list */
++	struct rpmsg_device *rpdev;
++	struct mhi_device *mhi_dev;
++	struct list_head maps;
++	DECLARE_BITMAP(started, SAT_MAX_CHAN);
++	u32 er_index;
++	u16 seq;
++	bool armed;
++	bool hello_sent;
++	bool up;
++	bool link_held;		/* because the DSP has channels running */
++	bool user_held;		/* because somebody asked for it */
++
++	spinlock_t rx_lock;	/* receive list */
++	struct list_head rx_list;
++	struct work_struct rx_work;
++	struct delayed_work arm_work;
++	struct delayed_work up_work;
++} sat;
++
++static BLOCKING_NOTIFIER_HEAD(sat_notifiers);
++
++static bool enable = true;
++module_param(enable, bool, 0644);
++MODULE_PARM_DESC(enable, "Answer the DSP when the modem comes up");
++
++/*
++ * The modem is still fetching its settings when it enters mission mode, and
++ * the reference only had sound with the satellite started well after that.
++ */
++static unsigned int arm_delay_ms = 20000;
++module_param(arm_delay_ms, uint, 0644);
++MODULE_PARM_DESC(arm_delay_ms, "Wait this long after the modem has started");
++
++static bool hold_link = true;
++module_param(hold_link, bool, 0644);
++MODULE_PARM_DESC(hold_link, "No runtime suspend of the modem's link while the DSP has channels running");
++
++static u32 sat_dev_id(struct pci_dev *pdev)
++{
++	return pdev->device << 16 | (pci_domain_nr(pdev->bus) & 0xf) << 12 |
++	       pdev->bus->number << 4 | PCI_SLOT(pdev->devfn);
++}
++
++static int sat_send(u16 reply_seq, struct sat_element *el, unsigned int count)
++{
++	struct pci_dev *pdev = to_pci_dev(sat.mhi_dev->mhi_cntrl->cntrl_dev);
++	struct {
++		struct sat_hdr hdr;
++		struct sat_element el[SAT_MAX_ELEMENTS];
++	} __packed msg = {};
++	size_t payload = count * sizeof(*el);
++
++	if (!sat.rpdev || count > SAT_MAX_ELEMENTS)
++		return -ENODEV;
++
++	if (++sat.seq == SAT_NO_SEQ)
++		sat.seq = 0;
++
++	msg.hdr.major = cpu_to_le16(SAT_VERSION_MAJOR);
++	msg.hdr.minor = cpu_to_le16(SAT_VERSION_MINOR);
++	msg.hdr.kind = cpu_to_le16(SAT_MSG_EVT);
++	msg.hdr.seq = cpu_to_le16(sat.seq);
++	msg.hdr.reply_seq = cpu_to_le16(reply_seq);
++	msg.hdr.payload_size = cpu_to_le16(payload);
++	msg.hdr.dev_id = cpu_to_le32(sat_dev_id(pdev));
++	memcpy(msg.el, el, payload);
++
++	return rpmsg_send(sat.rpdev->ept, &msg, sizeof(msg.hdr) + payload);
++}
++
++static void sat_update_hold(void)
++{
++	struct mhi_controller *mhi_cntrl = sat.mhi_dev->mhi_cntrl;
++	bool want = hold_link && !bitmap_empty(sat.started, SAT_MAX_CHAN);
++
++	if (want == sat.link_held)
++		return;
++
++	if (want)
++		mhi_cntrl->runtime_get(mhi_cntrl);
++	else
++		mhi_cntrl->runtime_put(mhi_cntrl);
++	sat.link_held = want;
++}
++
++static int sat_map(phys_addr_t phys, size_t size, dma_addr_t *iova)
++{
++	struct device *dev = sat.mhi_dev->mhi_cntrl->cntrl_dev;
++	struct sat_map *map;
++
++	list_for_each_entry(map, &sat.maps, node) {
++		if (phys >= map->phys && phys + size <= map->phys + map->size) {
++			*iova = map->iova + (phys - map->phys);
++			return 0;
++		}
++	}
++
++	map = kzalloc(sizeof(*map), GFP_KERNEL);
++	if (!map)
++		return -ENOMEM;
++
++	/* Uncached: the DSP isn't coherent with the CPU's caches */
++	map->iova = dma_map_resource(dev, phys, size, DMA_BIDIRECTIONAL, 0);
++	if (dma_mapping_error(dev, map->iova)) {
++		kfree(map);
++		return -ENOMEM;
++	}
++
++	map->phys = phys;
++	map->size = size;
++	list_add(&map->node, &sat.maps);
++	*iova = map->iova;
++	return 0;
++}
++
++static void sat_unmap_all(void)
++{
++	struct device *dev = sat.mhi_dev->mhi_cntrl->cntrl_dev;
++	struct sat_map *map, *tmp;
++
++	list_for_each_entry_safe(map, tmp, &sat.maps, node) {
++		dma_unmap_resource(dev, map->iova, map->size,
++				   DMA_BIDIRECTIONAL, 0);
++		list_del(&map->node);
++		kfree(map);
++	}
++}
++
++static bool sat_touches_ram(phys_addr_t phys, size_t size)
++{
++	unsigned long pfn;
++
++	for (pfn = PHYS_PFN(phys); pfn <= PHYS_PFN(phys + size - 1); pfn++)
++		if (page_is_ram(pfn))
++			return true;
++	return false;
++}
++
++/* The DSP may only show the modem its own memory, not the kernel's */
++static int sat_cmd_map(phys_addr_t phys, u32 size, dma_addr_t *iova)
++{
++	if (!size || size > SZ_16M || phys + size < phys)
++		return -EINVAL;
++	if (sat_touches_ram(phys, size))
++		return -EPERM;
++
++	return sat_map(phys, size, iova);
++}
++
++static int sat_cmd_chan(u32 chan, enum mhi_offload_cmd cmd)
++{
++	int ret;
++
++	ret = mhi_offload_chan_cmd(sat.mhi_dev->mhi_cntrl, chan, cmd);
++	if (ret)
++		return ret;
++
++	if (cmd == MHI_OFFLOAD_START)
++		set_bit(chan, sat.started);
++	else
++		clear_bit(chan, sat.started);
++	sat_update_hold();
++	return 0;
++}
++
++static void sat_handle(const u8 *data, size_t len)
++{
++	const struct sat_hdr *hdr = (const void *)data;
++	const struct sat_element *in = (const void *)(hdr + 1);
++	struct mhi_controller *mhi_cntrl = sat.mhi_dev->mhi_cntrl;
++	struct device *dev = &sat.rpdev->dev;
++	struct sat_element out[SAT_MAX_ELEMENTS] = {};
++	unsigned int i, count;
++	int ret;
++
++	if (len < sizeof(*hdr) ||
++	    le16_to_cpu(hdr->major) != SAT_VERSION_MAJOR ||
++	    le16_to_cpu(hdr->payload_size) != len - sizeof(*hdr) ||
++	    le16_to_cpu(hdr->payload_size) % sizeof(*in)) {
++		dev_warn_ratelimited(dev, "malformed message, %zu bytes\n", len);
++		return;
++	}
++
++	if (le16_to_cpu(hdr->kind) != SAT_MSG_CMD) {
++		dev_dbg(dev, "message kind %#x ignored\n", le16_to_cpu(hdr->kind));
++		return;
++	}
++
++	count = le16_to_cpu(hdr->payload_size) / sizeof(*in);
++	if (!count || count > SAT_MAX_ELEMENTS) {
++		dev_warn_ratelimited(dev, "message with %u elements\n", count);
++		return;
++	}
++
++	for (i = 0; i < count; i++) {
++		u64 ptr = le64_to_cpu(in[i].ptr);
++		u32 size = le32_to_cpu(in[i].dword[0]);
++		u32 info = le32_to_cpu(in[i].dword[1]);
++		u32 type = (info >> 16) & 0xff;
++		u32 id = info >> 24;
++		dma_addr_t iova = 0;
++
++		switch (type) {
++		case SAT_CMD_IOMMU_MAP:
++			ret = sat_cmd_map(ptr, size, &iova);
++			dev_info(dev, "map %#llx, %#x bytes: %d\n", ptr, size, ret);
++			break;
++		case SAT_CMD_CTXT_UPDATE:
++			ret = mhi_offload_update_ctxt(mhi_cntrl, info & 1, id,
++						      ptr, size);
++			dev_info(dev, "%s %u context: %d\n",
++				 info & 1 ? "event ring" : "channel", id, ret);
++			break;
++		case SAT_CMD_CHAN_START:
++			ret = sat_cmd_chan(id, MHI_OFFLOAD_START);
++			dev_info(dev, "start channel %u: %d\n", id, ret);
++			break;
++		case SAT_CMD_CHAN_STOP:
++			ret = sat_cmd_chan(id, MHI_OFFLOAD_STOP);
++			dev_info(dev, "stop channel %u: %d\n", id, ret);
++			break;
++		case SAT_CMD_CHAN_RESET:
++			ret = sat_cmd_chan(id, MHI_OFFLOAD_RESET);
++			dev_info(dev, "reset channel %u: %d\n", id, ret);
++			break;
++		case SAT_CMD_SYS_ERR:
++			dev_warn(dev, "the DSP reports an error\n");
++			ret = 0;
++			break;
++		default:
++			dev_warn(dev, "unknown command %#x\n", type);
++			ret = -EOPNOTSUPP;
++			break;
++		}
++
++		out[i].ptr = cpu_to_le64(ret ? 0 : iova);
++		out[i].dword[0] = cpu_to_le32((ret ? 0 : 1) << 24);
++		out[i].dword[1] = cpu_to_le32(SAT_EVT_COMPLETION << 16);
++	}
++
++	ret = sat_send(le16_to_cpu(hdr->seq), out, count);
++	if (ret)
++		dev_err(dev, "failed to answer: %d\n", ret);
++}
++
++static void sat_rx_work(struct work_struct *work)
++{
++	struct sat_packet *pkt;
++
++	mutex_lock(&sat.lock);
++	for (;;) {
++		spin_lock_irq(&sat.rx_lock);
++		pkt = list_first_entry_or_null(&sat.rx_list, struct sat_packet, node);
++		if (pkt)
++			list_del(&pkt->node);
++		spin_unlock_irq(&sat.rx_lock);
++		if (!pkt)
++			break;
++
++		if (sat.rpdev && sat.mhi_dev && sat.hello_sent)
++			sat_handle(pkt->data, pkt->len);
++		kfree(pkt);
++	}
++	mutex_unlock(&sat.lock);
++}
++
++/* Both ends are there: introduce the modem to the DSP */
++static void sat_hello(void)
++{
++	struct sat_element el[3] = {};
++	struct pci_dev *pdev;
++	int ret;
++
++	if (!sat.rpdev || !sat.mhi_dev || !sat.armed || sat.hello_sent)
++		return;
++
++	pdev = to_pci_dev(sat.mhi_dev->mhi_cntrl->cntrl_dev);
++
++	/* where the doorbells are, and which event ring is the DSP's */
++	el[0].ptr = cpu_to_le64(pci_resource_start(pdev, 0));
++	el[0].dword[0] = cpu_to_le32(sat.er_index << 16 | 1);
++	el[0].dword[1] = cpu_to_le32(SAT_EVT_CONFIG << 16);
++	el[1].dword[0] = cpu_to_le32(SAT_STATE_M0 << 24);
++	el[1].dword[1] = cpu_to_le32(SAT_EVT_STATE << 16);
++	el[2].dword[0] = cpu_to_le32(SAT_EE_AMSS << 24);
++	el[2].dword[1] = cpu_to_le32(SAT_EVT_EE << 16);
++
++	/* the answer can come before rpmsg_send() returns */
++	sat.hello_sent = true;
++	ret = sat_send(SAT_NO_SEQ, el, ARRAY_SIZE(el));
++	if (ret) {
++		dev_err(&sat.rpdev->dev, "failed to announce the modem: %d\n", ret);
++		sat.hello_sent = false;
++		return;
++	}
++
++	dev_info(&sat.rpdev->dev, "modem %#x announced, event ring %u\n",
++		 sat_dev_id(pdev), sat.er_index);
++
++	/* let the DSP set up its channels first */
++	schedule_delayed_work(&sat.up_work, msecs_to_jiffies(3000));
++}
++
++static void sat_arm_work(struct work_struct *work)
++{
++	mutex_lock(&sat.lock);
++	sat.armed = true;
++	sat_hello();
++	mutex_unlock(&sat.lock);
++}
++
++static void sat_up_work(struct work_struct *work)
++{
++	bool up;
++
++	mutex_lock(&sat.lock);
++	up = sat.hello_sent && !sat.up;
++	if (up)
++		sat.up = true;
++	mutex_unlock(&sat.lock);
++
++	if (up)
++		blocking_notifier_call_chain(&sat_notifiers, MHI_SATELLITE_UP, NULL);
++}
++
++static void sat_down(void)
++{
++	bool was_up;
++
++	mutex_lock(&sat.lock);
++	was_up = sat.up;
++	sat.up = false;
++	mutex_unlock(&sat.lock);
++
++	if (was_up)
++		blocking_notifier_call_chain(&sat_notifiers, MHI_SATELLITE_DOWN, NULL);
++}
++
++int mhi_satellite_register_notifier(struct notifier_block *nb)
++{
++	bool up;
++	int ret;
++
++	ret = blocking_notifier_chain_register(&sat_notifiers, nb);
++	if (ret)
++		return ret;
++
++	mutex_lock(&sat.lock);
++	up = sat.up;
++	mutex_unlock(&sat.lock);
++	if (up)
++		nb->notifier_call(nb, MHI_SATELLITE_UP, NULL);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(mhi_satellite_register_notifier);
++
++void mhi_satellite_unregister_notifier(struct notifier_block *nb)
++{
++	blocking_notifier_chain_unregister(&sat_notifiers, nb);
++}
++EXPORT_SYMBOL_GPL(mhi_satellite_unregister_notifier);
++
++int mhi_satellite_map(phys_addr_t phys, size_t size, dma_addr_t *iova)
++{
++	int ret = -ENODEV;
++
++	mutex_lock(&sat.lock);
++	if (sat.up && sat.mhi_dev)
++		ret = sat_map(phys, size, iova);
++	mutex_unlock(&sat.lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mhi_satellite_map);
++
++int mhi_satellite_hold(bool on)
++{
++	struct mhi_controller *mhi_cntrl;
++	int ret = 0;
++
++	mutex_lock(&sat.lock);
++	if (!sat.mhi_dev) {
++		ret = on ? -ENODEV : 0;
++	} else if (on != sat.user_held) {
++		mhi_cntrl = sat.mhi_dev->mhi_cntrl;
++		if (on)
++			mhi_cntrl->runtime_get(mhi_cntrl);
++		else
++			mhi_cntrl->runtime_put(mhi_cntrl);
++		sat.user_held = on;
++	}
++	mutex_unlock(&sat.lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(mhi_satellite_hold);
++
++static int sat_rpmsg_cb(struct rpmsg_device *rpdev, void *data, int len,
++			void *priv, u32 addr)
++{
++	struct sat_packet *pkt;
++	unsigned long flags;
++
++	if (len <= 0 || len > SAT_MAX_MSG)
++		return -EINVAL;
++
++	pkt = kmalloc(struct_size(pkt, data, len), GFP_ATOMIC);
++	if (!pkt)
++		return -ENOMEM;
++	pkt->len = len;
++	memcpy(pkt->data, data, len);
++
++	spin_lock_irqsave(&sat.rx_lock, flags);
++	list_add_tail(&pkt->node, &sat.rx_list);
++	spin_unlock_irqrestore(&sat.rx_lock, flags);
++	schedule_work(&sat.rx_work);
++	return 0;
++}
++
++static int sat_rpmsg_probe(struct rpmsg_device *rpdev)
++{
++	struct rpmsg_channel_info chinfo = {
++		.name = "mhi_sat",
++		.src = rpdev->src,
++		.dst = RPMSG_ADDR_ANY,
++	};
++	struct rpmsg_endpoint *ept;
++	const char *label;
++
++	/* the sensor DSP has the channel as well, but nothing to do with calls */
++	if (!rpdev->dev.parent || !rpdev->dev.parent->of_node ||
++	    of_property_read_string(rpdev->dev.parent->of_node, "label", &label) ||
++	    strcmp(label, "lpass"))
++		return -ENODEV;
++
++	/*
++	 * Not left to the core with a .callback in the driver: that opens the
++	 * channel before probe, the sensor DSP's too.
++	 */
++	ept = rpmsg_create_ept(rpdev, sat_rpmsg_cb, NULL, chinfo);
++	if (!ept)
++		return -ENOMEM;
++	rpdev->ept = ept;
++
++	mutex_lock(&sat.lock);
++	sat.rpdev = rpdev;
++	sat_hello();
++	mutex_unlock(&sat.lock);
++	return 0;
++}
++
++static void sat_rpmsg_remove(struct rpmsg_device *rpdev)
++{
++	unsigned int chan;
++
++	sat_down();
++
++	mutex_lock(&sat.lock);
++	/* the DSP is gone, take its channels away from the modem */
++	if (sat.mhi_dev) {
++		for_each_set_bit(chan, sat.started, SAT_MAX_CHAN)
++			mhi_offload_chan_cmd(sat.mhi_dev->mhi_cntrl, chan,
++					     MHI_OFFLOAD_RESET);
++		bitmap_zero(sat.started, SAT_MAX_CHAN);
++		sat_update_hold();
++	}
++	sat.hello_sent = false;
++	sat.rpdev = NULL;
++	mutex_unlock(&sat.lock);
++
++	cancel_delayed_work_sync(&sat.up_work);
++}
++
++static struct rpmsg_device_id sat_rpmsg_match[] = {
++	{ "mhi_sat" },
++	{}
++};
++MODULE_DEVICE_TABLE(rpmsg, sat_rpmsg_match);
++
++static struct rpmsg_driver sat_rpmsg_driver = {
++	.probe = sat_rpmsg_probe,
++	.remove = sat_rpmsg_remove,
++	.id_table = sat_rpmsg_match,
++	.drv.name = "mhi_satellite",
++};
++
++static int sat_mhi_probe(struct mhi_device *mhi_dev,
++			 const struct mhi_device_id *id)
++{
++	int er;
++
++	if (!dev_is_pci(mhi_dev->mhi_cntrl->cntrl_dev))
++		return -ENODEV;
++
++	er = mhi_offload_event_ring(mhi_dev->mhi_cntrl);
++	if (er < 0)
++		return er;
++
++	mutex_lock(&sat.lock);
++	sat.mhi_dev = mhi_dev;
++	sat.er_index = er;
++	sat.armed = false;
++	mutex_unlock(&sat.lock);
++
++	if (enable)
++		schedule_delayed_work(&sat.arm_work, msecs_to_jiffies(arm_delay_ms));
++	return 0;
++}
++
++static void sat_mhi_remove(struct mhi_device *mhi_dev)
++{
++	struct mhi_controller *mhi_cntrl = mhi_dev->mhi_cntrl;
++	struct sat_element el = {};
++	unsigned int chan;
++
++	cancel_delayed_work_sync(&sat.arm_work);
++	sat_down();
++
++	mutex_lock(&sat.lock);
++	if (sat.hello_sent) {
++		el.dword[0] = cpu_to_le32(SAT_STATE_SYS_ERR << 24);
++		el.dword[1] = cpu_to_le32(SAT_EVT_STATE << 16);
++		sat_send(SAT_NO_SEQ, &el, 1);
++	}
++	/* fails right away when the modem is the one that went */
++	for_each_set_bit(chan, sat.started, SAT_MAX_CHAN)
++		if (mhi_offload_chan_cmd(mhi_cntrl, chan, MHI_OFFLOAD_RESET))
++			break;
++	bitmap_zero(sat.started, SAT_MAX_CHAN);
++	sat_update_hold();
++	if (sat.user_held) {
++		mhi_cntrl->runtime_put(mhi_cntrl);
++		sat.user_held = false;
++	}
++	sat_unmap_all();
++	sat.hello_sent = false;
++	sat.armed = false;
++	sat.mhi_dev = NULL;
++	mutex_unlock(&sat.lock);
++
++	cancel_delayed_work_sync(&sat.up_work);
++}
++
++static const struct mhi_device_id sat_mhi_match[] = {
++	{ .chan = "ADSP_0" },
++	{}
++};
++MODULE_DEVICE_TABLE(mhi, sat_mhi_match);
++
++static struct mhi_driver sat_mhi_driver = {
++	.id_table = sat_mhi_match,
++	.probe = sat_mhi_probe,
++	.remove = sat_mhi_remove,
++	.driver.name = "mhi_satellite",
++};
++
++static int __init sat_init(void)
++{
++	int ret;
++
++	mutex_init(&sat.lock);
++	spin_lock_init(&sat.rx_lock);
++	INIT_LIST_HEAD(&sat.rx_list);
++	INIT_LIST_HEAD(&sat.maps);
++	INIT_WORK(&sat.rx_work, sat_rx_work);
++	INIT_DELAYED_WORK(&sat.arm_work, sat_arm_work);
++	INIT_DELAYED_WORK(&sat.up_work, sat_up_work);
++
++	ret = register_rpmsg_driver(&sat_rpmsg_driver);
++	if (ret)
++		return ret;
++
++	ret = mhi_driver_register(&sat_mhi_driver);
++	if (ret)
++		unregister_rpmsg_driver(&sat_rpmsg_driver);
++	return ret;
++}
++module_init(sat_init);
++
++static void __exit sat_exit(void)
++{
++	/* first the modem: this takes the DSP's channels down in order */
++	mhi_driver_unregister(&sat_mhi_driver);
++	unregister_rpmsg_driver(&sat_rpmsg_driver);
++	cancel_work_sync(&sat.rx_work);
++	sat_rx_work(NULL);	/* frees what is left, nothing is handled */
++}
++module_exit(sat_exit);
++
++MODULE_DESCRIPTION("MHI satellite for the Qualcomm audio DSP");
++MODULE_LICENSE("GPL");
+diff -ruN a/include/linux/mhi.h b/include/linux/mhi.h
+--- a/include/linux/mhi.h	2026-12-23 21:34:27.567040809 +0100
++++ b/include/linux/mhi.h	2026-12-23 21:34:27.635040338 +0100
+@@ -829,4 +829,43 @@
+  */
+ int mhi_get_channel_doorbell_offset(struct mhi_controller *mhi_cntrl, u32 *chdb_offset);
+ 
++/* Channels and an event ring that another processor runs, see satellite.c */
++enum mhi_offload_cmd {
++	MHI_OFFLOAD_RESET,
++	MHI_OFFLOAD_STOP,
++	MHI_OFFLOAD_START,
++};
++
++/**
++ * mhi_offload_event_ring - Find the event ring left to another processor
++ * @mhi_cntrl: MHI controller
++ *
++ * Return: the index of the ring, a negative error code if there is none
++ */
++int mhi_offload_event_ring(struct mhi_controller *mhi_cntrl);
++
++/**
++ * mhi_offload_update_ctxt - Point the device to a context kept elsewhere
++ * @mhi_cntrl: MHI controller
++ * @is_er: An event ring's context, not a channel's
++ * @id: Number of the event ring or channel
++ * @base: Address of the context, as the device sees it
++ * @size: Size of the context
++ *
++ * Return: 0 on success, a negative error code otherwise
++ */
++int mhi_offload_update_ctxt(struct mhi_controller *mhi_cntrl, bool is_er,
++			    u32 id, dma_addr_t base, u64 size);
++
++/**
++ * mhi_offload_chan_cmd - Send a command for a channel the host doesn't run
++ * @mhi_cntrl: MHI controller
++ * @chan: Number of the channel
++ * @cmd: What to do with it
++ *
++ * Return: 0 on success, a negative error code otherwise
++ */
++int mhi_offload_chan_cmd(struct mhi_controller *mhi_cntrl, u32 chan,
++			 enum mhi_offload_cmd cmd);
++
+ #endif /* _MHI_H_ */
+diff -ruN a/include/linux/mhi_satellite.h b/include/linux/mhi_satellite.h
+--- a/include/linux/mhi_satellite.h	1970-01-01 01:00:00.000000000 +0100
++++ b/include/linux/mhi_satellite.h	2026-12-23 21:34:27.631040366 +0100
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef _MHI_SATELLITE_H_
++#define _MHI_SATELLITE_H_
++
++#include <linux/notifier.h>
++#include <linux/types.h>
++
++enum mhi_satellite_event {
++	MHI_SATELLITE_DOWN,
++	MHI_SATELLITE_UP,
++};
++
++/* The callback runs in process context; UP is repeated to late registrants */
++int mhi_satellite_register_notifier(struct notifier_block *nb);
++void mhi_satellite_unregister_notifier(struct notifier_block *nb);
++
++/*
++ * Give the modem access to a piece of memory. The mapping lasts until the
++ * modem goes down, after that it has to be requested again.
++ */
++int mhi_satellite_map(phys_addr_t phys, size_t size, dma_addr_t *iova);
++
++/* Keep the link to the modem out of runtime suspend. Not counted. */
++int mhi_satellite_hold(bool on);
++
++#endif
+diff -ruN a/sound/soc/qcom/Kconfig b/sound/soc/qcom/Kconfig
+--- a/sound/soc/qcom/Kconfig	2026-12-23 21:34:27.571040782 +0100
++++ b/sound/soc/qcom/Kconfig	2026-12-23 21:34:27.635040338 +0100
+@@ -134,6 +134,14 @@
+       with the SoC USB framework to initialize a session
+       with active USB SND devices.
+ 
++config SND_SOC_QDSP6_VOICE
++	tristate "Call audio through the QDSP6"
++	depends on QCOM_APR
++	depends on MHI_SATELLITE
++	help
++	  The sound of calls with an external modem, exchanged between the
++	  modem and the audio DSP. The host only starts and stops it.
++
+ config SND_SOC_QDSP6
+ 	tristate "SoC ALSA audio driver for QDSP6"
+ 	depends on QCOM_APR
+diff -ruN a/sound/soc/qcom/qdsp6/Makefile b/sound/soc/qcom/qdsp6/Makefile
+--- a/sound/soc/qcom/qdsp6/Makefile	2026-12-23 21:34:27.575040754 +0100
++++ b/sound/soc/qcom/qdsp6/Makefile	2026-12-23 21:34:27.635040338 +0100
+@@ -18,3 +18,4 @@
+ obj-$(CONFIG_SND_SOC_QDSP6_PRM) += q6prm.o
+ obj-$(CONFIG_SND_SOC_QDSP6_PRM_LPASS_CLOCKS) += q6prm-clocks.o
+ obj-$(CONFIG_SND_SOC_QDSP6_USB) += q6usb.o
++obj-$(CONFIG_SND_SOC_QDSP6_VOICE) += q6voice.o
+diff -ruN a/sound/soc/qcom/qdsp6/q6voice.c b/sound/soc/qcom/qdsp6/q6voice.c
+--- a/sound/soc/qcom/qdsp6/q6voice.c	1970-01-01 01:00:00.000000000 +0100
++++ b/sound/soc/qcom/qdsp6/q6voice.c	2026-12-23 21:34:27.635040338 +0100
+@@ -0,0 +1,933 @@
++// SPDX-License-Identifier: GPL-2.0-only AND BSD-2-Clause
++/*
++ * Sound of modem calls through the voice services of the audio DSP
++ *
++ * The speech goes straight between the modem and the DSP, through a piece of
++ * memory both can reach (the mailbox). The host only sets that up and tells
++ * the DSP which of its audio ports the call uses:
++ *
++ *   MVM  the voice manager, ties the other two together
++ *   CVS  the voice stream, the modem's side
++ *   CVP  the voice processor, the microphone's and the speaker's side
++ *
++ * The ports themselves (AFE) have to be running already: a playback and a
++ * capture stream have to be open on the sound card for as long as the call.
++ *
++ * The order of the commands and their contents are from the call audio of
++ * hakios-alioth by Otávio Henrique, itself based on the Xiaomi Mi 10 port
++ * (xm6661885/hakios-xnu-kernel-umi-fixes), both under BSD-2-Clause:
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright notice,
++ *    this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright notice,
++ *    this list of conditions and the following disclaimer in the documentation
++ *    and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
++ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include <linux/bitops.h>
++#include <linux/completion.h>
++#include <linux/ctype.h>
++#include <linux/dma-mapping.h>
++#include <linux/gfp.h>
++#include <linux/mhi_satellite.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/soc/qcom/apr.h>
++#include <linux/spinlock.h>
++#include <linux/sysfs.h>
++
++#define VOICE_MAILBOX_SIZE	SZ_128K
++/* the mailbox isn't part of a call and has an address of its own */
++#define VOICE_MAILBOX_PORT	0x0103
++#define VOICE_TIMEOUT		msecs_to_jiffies(1000)
++#define VOICE_MAX_CMD		192
++
++/* any service */
++#define APRV2_CMD_DESTROY_SESSION		0x0001003c
++#define VSS_ICOMMON_CMD_SET_PARAM_V2		0x0001133d
++
++/* MVM */
++#define VSS_IMVM_CMD_CREATE_PASSIVE_SESSION	0x000110ff
++#define VSS_IMVM_CMD_START_VOICE		0x00011190
++#define VSS_IMVM_CMD_STOP_VOICE			0x00011192
++#define VSS_IMVM_CMD_ATTACH_VOCPROC		0x0001123e
++#define VSS_IMVM_CMD_DETACH_VOCPROC		0x0001123f
++#define VSS_IMVM_CMD_SET_POLICY_DUAL_CONTROL	0x00011327
++#define VSS_IVERSION_CMD_GET			0x00011378
++#define VSS_IVERSION_RSP_GET			0x00011379
++#define VSS_IPKTEXG_CMD_SET_MAILBOX		0x0001333b
++
++/* CVS */
++#define VSS_ISTREAM_CMD_CREATE_PASSIVE_SESSION	0x00011140
++#define VSS_IVOLUME_CMD_MUTE_V2			0x0001138b
++
++/* CVP */
++#define VSS_IVOCPROC_CMD_ENABLE			0x000100c6
++#define VSS_IVOCPROC_CMD_CREATE_SESSION_V2	0x000112bf
++#define VSS_IVOCPROC_CMD_CREATE_SESSION_V3	0x00013169
++#define VSS_IVOCPROC_CMD_TOPOLOGY_COMMIT	0x00013198
++
++#define VSS_IVOCPROC_DIRECTION_RX_TX		2
++#define VSS_IVOCPROC_VOCPROC_MODE_EC_INT	0x00010f7c
++#define VSS_ICOMMON_CAL_NETWORK_ID_NONE		0x0001135e
++#define VSS_PORT_ID_NONE			0xffff
++
++/* CVP parameters */
++#define VSS_MODULE_CVD_GENERIC			0x0001316e
++#define VSS_PARAM_TX_PORT_ENDPOINT		0x00013253
++#define VSS_PARAM_RX_PORT_ENDPOINT		0x00013254
++#define VSS_PARAM_VOCPROC_TX_CHANNELS		0x0001328e
++#define VSS_PARAM_VOCPROC_RX_CHANNELS		0x0001328f
++#define VSS_PARAM_VOCPROC_EC_REF_CHANNELS	0x00013290
++#define MFC_MODULE				0x00010912
++#define MFC_PARAM_OUTPUT_FORMAT			0x00010913
++#define MFC_PARAM_MIXER_COEFF			0x00010342
++
++#define VOICE_RATE		48000
++#define VOICE_BITS		16
++
++enum { SVC_MVM, SVC_CVS, SVC_CVP, SVC_COUNT };
++
++static const char * const svc_names[] = { "mvm", "cvs", "cvp" };
++
++enum voice_stage {
++	STAGE_OFF,
++	STAGE_MAILBOX,		/* the shared memory */
++	STAGE_SESSIONS,		/* ... and the sessions, without sound */
++	STAGE_CALL,		/* ... and the call is heard */
++};
++
++struct voice_reply {
++	u32 status;
++	u16 port;
++	size_t len;
++	u8 data[64];
++};
++
++static struct q6voice {
++	struct mutex lock;		/* the state of the call */
++	struct device *dev;
++	u32 sid;
++
++	unsigned long mailbox;		/* never freed: the DSP can't let go of it */
++	dma_addr_t mailbox_dsp;
++	bool mailbox_set;
++
++	enum voice_stage stage;
++	unsigned int version;		/* 2.3 is 23 */
++	u16 local_port;
++	u16 handle[SVC_COUNT];
++	bool attached;
++	bool started;
++	bool broken;			/* a create got lost, its handle is unknown */
++
++	struct mutex cmd_lock;		/* one command at a time */
++	struct apr_device *svc[SVC_COUNT];
++	spinlock_t reply_lock;		/* what we wait for */
++	bool waiting;
++	int wait_svc;
++	u32 wait_opcode;
++	u32 wait_token;
++	u32 token;
++	struct voice_reply reply;
++	struct completion done;
++} voice;
++
++static uint vsid = 0x11c05000;
++module_param(vsid, uint, 0644);
++MODULE_PARM_DESC(vsid, "Which of the modem's voice systems (first SIM 0x11c05000, second 0x11dc5000)");
++static ushort rx_port = 0x1004;
++module_param(rx_port, ushort, 0644);
++MODULE_PARM_DESC(rx_port, "AFE port the call is played on");
++static ushort tx_port = 0xb037;
++module_param(tx_port, ushort, 0644);
++MODULE_PARM_DESC(tx_port, "AFE port the microphone is on");
++static ushort rx_channels = 2;
++module_param(rx_channels, ushort, 0644);
++MODULE_PARM_DESC(rx_channels, "Channels of the playback port");
++static ushort tx_channels = 2;
++module_param(tx_channels, ushort, 0644);
++MODULE_PARM_DESC(tx_channels, "Channels of the microphone port");
++static uint rx_topology = 0x10f77;
++module_param(rx_topology, uint, 0644);
++MODULE_PARM_DESC(rx_topology, "Processing of what is heard");
++static uint tx_topology = 0x10f70;
++module_param(tx_topology, uint, 0644);
++MODULE_PARM_DESC(tx_topology, "Processing of what is said");
++static bool auto_mailbox;
++module_param(auto_mailbox, bool, 0644);
++MODULE_PARM_DESC(auto_mailbox, "Set up the mailbox as soon as the DSP is linked to the modem");
++
++static int voice_apr_callback(struct apr_device *adev, const struct apr_resp_pkt *pkt)
++{
++	const struct aprv2_ibasic_rsp_result_t *result = pkt->payload;
++	unsigned long flags;
++	bool ours = false;
++
++	spin_lock_irqsave(&voice.reply_lock, flags);
++	if (!voice.waiting || voice.svc[voice.wait_svc] != adev ||
++	    pkt->hdr.token != voice.wait_token)
++		goto out;
++
++	if (pkt->hdr.opcode == APR_BASIC_RSP_RESULT) {
++		if (pkt->payload_size < (int)sizeof(*result) ||
++		    result->opcode != voice.wait_opcode)
++			goto out;
++		/* the version itself comes in a message of its own */
++		if (voice.wait_opcode == VSS_IVERSION_CMD_GET && !result->status) {
++			ours = true;
++			goto out;
++		}
++		voice.reply.status = result->status;
++	} else if (pkt->hdr.opcode == VSS_IVERSION_RSP_GET &&
++		   voice.wait_opcode == VSS_IVERSION_CMD_GET) {
++		voice.reply.len = clamp_t(int, pkt->payload_size, 0,
++					  sizeof(voice.reply.data));
++		if (voice.reply.len)
++			memcpy(voice.reply.data, pkt->payload, voice.reply.len);
++	} else {
++		goto out;
++	}
++
++	voice.reply.port = pkt->hdr.src_port;
++	voice.waiting = false;
++	ours = true;
++	complete(&voice.done);
++out:
++	spin_unlock_irqrestore(&voice.reply_lock, flags);
++
++	/* the DSP may be saying why there is no sound */
++	if (!ours)
++		dev_info(&adev->dev, "event %#x, port %u, %d bytes, %#x\n",
++			 pkt->hdr.opcode, pkt->hdr.src_port, pkt->payload_size,
++			 pkt->payload_size >= 4 ? *(const u32 *)pkt->payload : 0);
++	return 0;
++}
++
++static int voice_cmd_port(int svc, u16 src_port, u16 dest_port, u32 opcode,
++			  const void *data, size_t len, struct voice_reply *reply)
++{
++	struct {
++		struct apr_hdr hdr;
++		u8 data[VOICE_MAX_CMD];
++	} __packed __aligned(4) msg = {};
++	struct apr_device *adev;
++	unsigned long flags;
++	u32 status;
++	int ret;
++
++	if (len > sizeof(msg.data))
++		return -EMSGSIZE;
++
++	mutex_lock(&voice.cmd_lock);
++	adev = voice.svc[svc];
++	if (!adev) {
++		ret = -ENODEV;
++		goto out;
++	}
++
++	msg.hdr.hdr_field = APR_SEQ_CMD_HDR_FIELD;
++	msg.hdr.pkt_size = APR_HDR_SIZE + len;
++	msg.hdr.src_port = src_port;
++	msg.hdr.dest_port = dest_port;
++	msg.hdr.opcode = opcode;
++	if (len)
++		memcpy(msg.data, data, len);
++
++	spin_lock_irqsave(&voice.reply_lock, flags);
++	msg.hdr.token = 0x76000000 | (++voice.token & 0xffffff);
++	memset(&voice.reply, 0, sizeof(voice.reply));
++	voice.wait_svc = svc;
++	voice.wait_opcode = opcode;
++	voice.wait_token = msg.hdr.token;
++	voice.waiting = true;
++	reinit_completion(&voice.done);
++	spin_unlock_irqrestore(&voice.reply_lock, flags);
++
++	ret = apr_send_pkt(adev, (struct apr_pkt *)&msg);
++	if (ret >= 0)
++		ret = wait_for_completion_timeout(&voice.done, VOICE_TIMEOUT) ?
++		      0 : -ETIMEDOUT;
++
++	spin_lock_irqsave(&voice.reply_lock, flags);
++	voice.waiting = false;
++	status = voice.reply.status;
++	if (reply)
++		*reply = voice.reply;
++	spin_unlock_irqrestore(&voice.reply_lock, flags);
++	if (!ret && status)
++		ret = -EREMOTEIO;
++
++	if (ret)
++		dev_err(&adev->dev, "%s: command %#x failed: %d, DSP status %u\n",
++			svc_names[svc], opcode, ret, status);
++	else
++		dev_info(&adev->dev, "%s: command %#x done\n", svc_names[svc], opcode);
++out:
++	mutex_unlock(&voice.cmd_lock);
++	return ret;
++}
++
++/* to the session, once it has been created */
++static int voice_cmd(int svc, u32 opcode, const void *data, size_t len)
++{
++	return voice_cmd_port(svc, voice.local_port, voice.handle[svc], opcode,
++			      data, len, NULL);
++}
++
++static int voice_create(int svc, u32 opcode, const void *data, size_t len)
++{
++	struct voice_reply reply;
++	int ret;
++
++	ret = voice_cmd_port(svc, voice.local_port, 0, opcode, data, len, &reply);
++	if (ret == -ETIMEDOUT || (!ret && !reply.port)) {
++		voice.broken = true;
++		return -EPROTO;
++	}
++	if (ret)
++		return ret;
++
++	voice.handle[svc] = reply.port;
++	return 0;
++}
++
++static int voice_set_param(u32 module, u32 param, const void *data, u16 len)
++{
++	struct {
++		__le32 address[2];	/* none, it is in the message */
++		__le32 mem_handle;
++		__le32 size;
++		__le32 module;
++		__le32 param;
++		__le16 param_size;
++		__le16 reserved;
++		u8 data[96];
++	} __packed p = {
++		.size = cpu_to_le32(12 + len),
++		.module = cpu_to_le32(module),
++		.param = cpu_to_le32(param),
++		.param_size = cpu_to_le16(len),
++	};
++
++	if (len > sizeof(p.data))
++		return -EMSGSIZE;
++	memcpy(p.data, data, len);
++
++	return voice_cmd(SVC_CVP, VSS_ICOMMON_CMD_SET_PARAM_V2, &p,
++			 offsetof(typeof(p), data) + len);
++}
++
++static void voice_channel_map(u8 *map, unsigned int channels)
++{
++	unsigned int i;
++
++	for (i = 0; i < min(channels, 32U); i++)
++		map[i] = i + 1;		/* 1 is front left, 2 front right */
++}
++
++static int voice_set_channels(u32 param, unsigned int channels)
++{
++	struct {
++		__le32 channels;
++		__le32 bits;
++		u8 map[32];
++	} __packed p = {
++		.channels = cpu_to_le32(channels),
++		.bits = cpu_to_le32(VOICE_BITS),
++	};
++
++	voice_channel_map(p.map, channels);
++	return voice_set_param(VSS_MODULE_CVD_GENERIC, param, &p, sizeof(p));
++}
++
++static int voice_set_endpoint(u32 param, u16 port, unsigned int channels)
++{
++	struct {
++		__le32 port;
++		__le16 channels;
++		__le16 bits;
++		__le32 rate;
++		u8 map[32];
++	} __packed p = {
++		.port = cpu_to_le32(port),
++		.channels = cpu_to_le16(channels),
++		.bits = cpu_to_le16(VOICE_BITS),
++		.rate = cpu_to_le32(VOICE_RATE),
++	};
++
++	voice_channel_map(p.map, channels);
++	return voice_set_param(VSS_MODULE_CVD_GENERIC, param, &p, sizeof(p));
++}
++
++/* Speech is mono, the speakers are two: play it on both */
++static int voice_set_downlink_mix(void)
++{
++	struct {
++		__le32 index;
++		__le16 outputs;
++		__le16 inputs;
++		__le16 out_map[2];
++		__le16 in_map;
++		__le16 gain[2];
++		__le16 reserved;
++	} __packed mixer = {
++		.outputs = cpu_to_le16(2),
++		.inputs = cpu_to_le16(1),
++		.out_map = { cpu_to_le16(1), cpu_to_le16(2) },
++		.in_map = cpu_to_le16(1),
++		.gain = { cpu_to_le16(0x4000), cpu_to_le16(0x4000) },
++	};
++	struct {
++		__le32 rate;
++		__le16 bits;
++		__le16 channels;
++		__le16 map[32];
++	} __packed format = {
++		.rate = cpu_to_le32(VOICE_RATE),
++		.bits = cpu_to_le16(VOICE_BITS),
++		.channels = cpu_to_le16(2),
++		.map = { cpu_to_le16(1), cpu_to_le16(2) },
++	};
++	int ret;
++
++	ret = voice_set_param(MFC_MODULE, MFC_PARAM_MIXER_COEFF, &mixer, sizeof(mixer));
++	if (ret)
++		return ret;
++	return voice_set_param(MFC_MODULE, MFC_PARAM_OUTPUT_FORMAT, &format, sizeof(format));
++}
++
++static int voice_set_formats(void)
++{
++	int ret;
++
++	if (voice.version < 22)
++		return 0;
++
++	ret = voice_set_channels(VSS_PARAM_VOCPROC_RX_CHANNELS, rx_channels);
++	if (!ret)
++		ret = voice_set_channels(VSS_PARAM_VOCPROC_TX_CHANNELS, tx_channels);
++	if (!ret)
++		ret = voice_set_channels(VSS_PARAM_VOCPROC_EC_REF_CHANNELS, rx_channels);
++	if (!ret && voice.version >= 23) {
++		ret = voice_set_endpoint(VSS_PARAM_RX_PORT_ENDPOINT, rx_port, rx_channels);
++		if (!ret)
++			ret = voice_set_endpoint(VSS_PARAM_TX_PORT_ENDPOINT, tx_port, tx_channels);
++	}
++	if (!ret)
++		ret = voice_cmd(SVC_CVP, VSS_IVOCPROC_CMD_TOPOLOGY_COMMIT, NULL, 0);
++	if (!ret && rx_channels == 2)
++		ret = voice_set_downlink_mix();
++	return ret;
++}
++
++static int voice_set_mute(bool mute)
++{
++	__le16 p[3] = {
++		0,			/* what we send */
++		cpu_to_le16(mute),
++		cpu_to_le16(20),	/* ms */
++	};
++
++	return voice_cmd(SVC_CVS, VSS_IVOLUME_CMD_MUTE_V2, p, sizeof(p));
++}
++
++static int voice_setup_mailbox(void)
++{
++	__le32 p[5];
++	dma_addr_t modem;
++	u64 dsp;
++	int ret;
++
++	if (voice.mailbox_set)
++		return 0;
++	if (!voice.dev)
++		return -ENODEV;
++
++	if (!voice.mailbox) {
++		voice.mailbox = __get_free_pages(GFP_KERNEL | __GFP_ZERO,
++						 get_order(VOICE_MAILBOX_SIZE));
++		if (!voice.mailbox)
++			return -ENOMEM;
++
++		voice.mailbox_dsp = dma_map_single(voice.dev, (void *)voice.mailbox,
++						   VOICE_MAILBOX_SIZE, DMA_BIDIRECTIONAL);
++		if (dma_mapping_error(voice.dev, voice.mailbox_dsp)) {
++			free_pages(voice.mailbox, get_order(VOICE_MAILBOX_SIZE));
++			voice.mailbox = 0;
++			return -ENOMEM;
++		}
++	}
++
++	ret = mhi_satellite_map(virt_to_phys((void *)voice.mailbox),
++				VOICE_MAILBOX_SIZE, &modem);
++	if (ret) {
++		dev_err(voice.dev, "the DSP isn't linked to the modem: %d\n", ret);
++		return ret;
++	}
++
++	/* the DSP takes the stream ID from the upper half */
++	dsp = voice.mailbox_dsp | (u64)voice.sid << 32;
++	p[0] = cpu_to_le32(lower_32_bits(dsp));
++	p[1] = cpu_to_le32(upper_32_bits(dsp));
++	p[2] = cpu_to_le32(lower_32_bits(modem));
++	p[3] = cpu_to_le32(upper_32_bits(modem));
++	p[4] = cpu_to_le32(VOICE_MAILBOX_SIZE);
++
++	ret = voice_cmd_port(SVC_MVM, VOICE_MAILBOX_PORT, 0,
++			     VSS_IPKTEXG_CMD_SET_MAILBOX, p, sizeof(p), NULL);
++	if (!ret)
++		voice.mailbox_set = true;
++	return ret;
++}
++
++/* The DSP tells the kinds of calls apart by the port we talk from */
++static u16 voice_local_port(void)
++{
++	switch (vsid) {
++	case 0x10c01000:
++		return 0;	/* circuit switched */
++	case 0x10c02000:
++		return 2;	/* VoLTE */
++	case 0x10dc1000:
++		return 3;	/* second SIM */
++	case 0x10002000:
++		return 5;	/* Wi-Fi calling */
++	case 0x11dc5000:
++		return 7;	/* second SIM, any kind */
++	default:
++		return 6;	/* first SIM, any kind */
++	}
++}
++
++static int voice_get_version(void)
++{
++	struct voice_reply reply;
++	int ret;
++
++	ret = voice_cmd_port(SVC_MVM, voice.local_port, 0, VSS_IVERSION_CMD_GET,
++			     NULL, 0, &reply);
++	if (ret)
++		return ret;
++
++	if (reply.len < 4 || !isdigit(reply.data[0]) || reply.data[1] != '.' ||
++	    !isdigit(reply.data[2]))
++		return -EPROTO;
++
++	voice.version = (reply.data[0] - '0') * 10 + reply.data[2] - '0';
++	dev_info(voice.dev, "voice services version %u.%u\n",
++		 voice.version / 10, voice.version % 10);
++	return 0;
++}
++
++static int voice_open_sessions(void)
++{
++	char name[20] = {};
++	u8 dual = 1;
++	int ret;
++
++	voice.local_port = voice_local_port();
++	ret = voice_get_version();
++	if (ret)
++		return ret;
++
++	if (vsid == 0x10c01000)
++		strscpy(name, "default modem voice");
++	else if (vsid == 0x10c02000)
++		strscpy(name, "default volte voice");
++	else
++		snprintf(name, sizeof(name), "%08X", vsid);
++
++	ret = voice_create(SVC_MVM, VSS_IMVM_CMD_CREATE_PASSIVE_SESSION, name, sizeof(name));
++	if (!ret)
++		ret = voice_create(SVC_CVS, VSS_ISTREAM_CMD_CREATE_PASSIVE_SESSION,
++				   name, sizeof(name));
++	if (!ret)
++		ret = voice_cmd(SVC_MVM, VSS_IMVM_CMD_SET_POLICY_DUAL_CONTROL,
++				&dual, sizeof(dual));
++	return ret;
++}
++
++static int voice_start_call(void)
++{
++	struct {
++		__le16 direction;
++		__le16 tx_port;
++		__le32 tx_topology;
++		__le16 rx_port;
++		__le32 rx_topology;
++		__le32 profile;
++		__le32 mode;
++		__le16 ec_ref_port;
++		char name[20];
++	} __packed p = {
++		.direction = cpu_to_le16(VSS_IVOCPROC_DIRECTION_RX_TX),
++		.tx_port = cpu_to_le16(tx_port),
++		.tx_topology = cpu_to_le32(tx_topology),
++		.rx_port = cpu_to_le16(rx_port),
++		.rx_topology = cpu_to_le32(rx_topology),
++		.profile = cpu_to_le32(VSS_ICOMMON_CAL_NETWORK_ID_NONE),
++		.mode = cpu_to_le32(VSS_IVOCPROC_VOCPROC_MODE_EC_INT),
++		.ec_ref_port = cpu_to_le16(VSS_PORT_ID_NONE),
++	};
++	__le16 cvp;
++	int ret;
++
++	ret = mhi_satellite_hold(true);
++	if (ret)
++		return ret;
++
++	ret = voice_create(SVC_CVP, voice.version >= 22 ?
++			   VSS_IVOCPROC_CMD_CREATE_SESSION_V3 :
++			   VSS_IVOCPROC_CMD_CREATE_SESSION_V2, &p, sizeof(p));
++	if (!ret)
++		ret = voice_set_formats();
++	if (!ret)
++		ret = voice_cmd(SVC_CVP, VSS_IVOCPROC_CMD_ENABLE, NULL, 0);
++	if (ret)
++		return ret;
++
++	cvp = cpu_to_le16(voice.handle[SVC_CVP]);
++	ret = voice_cmd(SVC_MVM, VSS_IMVM_CMD_ATTACH_VOCPROC, &cvp, sizeof(cvp));
++	if (ret)
++		return ret;
++	voice.attached = true;
++
++	/* not worth losing the call over */
++	voice_set_mute(false);
++
++	ret = voice_cmd(SVC_MVM, VSS_IMVM_CMD_START_VOICE, NULL, 0);
++	/* after a lost answer it may well be running */
++	voice.started = !ret || ret == -ETIMEDOUT;
++	return ret;
++}
++
++/* Undo everything but the mailbox. Stops at the first thing that fails. */
++static int voice_close(void)
++{
++	__le16 cvp = cpu_to_le16(voice.handle[SVC_CVP]);
++	int svc, ret;
++
++	if (voice.started) {
++		ret = voice_cmd(SVC_MVM, VSS_IMVM_CMD_STOP_VOICE, NULL, 0);
++		if (ret)
++			return ret;
++		voice.started = false;
++	}
++	if (voice.attached) {
++		ret = voice_cmd(SVC_MVM, VSS_IMVM_CMD_DETACH_VOCPROC, &cvp, sizeof(cvp));
++		if (ret)
++			return ret;
++		voice.attached = false;
++	}
++	for (svc = SVC_CVP; svc >= SVC_MVM; svc--) {
++		if (!voice.handle[svc])
++			continue;
++		ret = voice_cmd(svc, APRV2_CMD_DESTROY_SESSION, NULL, 0);
++		if (ret)
++			return ret;
++		voice.handle[svc] = 0;
++	}
++	mhi_satellite_hold(false);
++	voice.stage = voice.mailbox_set ? STAGE_MAILBOX : STAGE_OFF;
++	return 0;
++}
++
++static int voice_set_stage(enum voice_stage stage)
++{
++	int ret;
++
++	/*
++	 * Going down always closes the whole call. The mailbox stays, there is
++	 * no command to take it back.
++	 */
++	if (stage < voice.stage) {
++		ret = voice_close();
++		if (ret)
++			return ret;
++	}
++	if (voice.broken && stage > STAGE_MAILBOX)
++		return -EIO;
++
++	if (stage >= STAGE_MAILBOX) {
++		ret = voice_setup_mailbox();
++		if (ret)
++			return ret;
++		if (voice.stage < STAGE_MAILBOX)
++			voice.stage = STAGE_MAILBOX;
++	}
++	if (stage >= STAGE_SESSIONS && voice.stage < STAGE_SESSIONS) {
++		ret = voice_open_sessions();
++		if (ret)
++			goto undo;
++		voice.stage = STAGE_SESSIONS;
++	}
++	if (stage >= STAGE_CALL && voice.stage < STAGE_CALL) {
++		ret = voice_start_call();
++		if (ret)
++			goto undo;
++		voice.stage = STAGE_CALL;
++	}
++	return 0;
++
++undo:
++	if (voice_close())
++		dev_err(voice.dev, "failed to clean up after the error\n");
++	return ret;
++}
++
++static int voice_satellite_event(struct notifier_block *nb, unsigned long event, void *data)
++{
++	mutex_lock(&voice.lock);
++	if (event == MHI_SATELLITE_UP) {
++		if (auto_mailbox)
++			voice_set_stage(max(voice.stage, STAGE_MAILBOX));
++	} else {
++		voice_close();
++		/* the modem's address of the mailbox is gone with it */
++		voice.mailbox_set = false;
++		if (voice.stage == STAGE_MAILBOX)
++			voice.stage = STAGE_OFF;
++	}
++	mutex_unlock(&voice.lock);
++	return NOTIFY_OK;
++}
++
++static struct notifier_block voice_satellite_nb = {
++	.notifier_call = voice_satellite_event,
++};
++
++static ssize_t stage_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%d%s\n", voice.stage, voice.broken ? " broken" : "");
++}
++
++static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
++			   const char *buf, size_t count)
++{
++	unsigned int stage;
++	int ret;
++
++	ret = kstrtouint(buf, 0, &stage);
++	if (ret)
++		return ret;
++	if (stage > STAGE_CALL)
++		return -EINVAL;
++
++	mutex_lock(&voice.lock);
++	ret = voice_set_stage(stage);
++	mutex_unlock(&voice.lock);
++	return ret ?: count;
++}
++static DEVICE_ATTR_RW(stage);
++
++static ssize_t mute_store(struct device *dev, struct device_attribute *attr,
++			  const char *buf, size_t count)
++{
++	bool mute;
++	int ret;
++
++	ret = kstrtobool(buf, &mute);
++	if (ret)
++		return ret;
++
++	mutex_lock(&voice.lock);
++	ret = voice.stage == STAGE_CALL ? voice_set_mute(mute) : -EINVAL;
++	mutex_unlock(&voice.lock);
++	return ret ?: count;
++}
++static DEVICE_ATTR_WO(mute);
++
++/* Is anything written to the mailbox at all? The contents stay in here. */
++static ssize_t mailbox_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	unsigned int i, used = 0;
++	const u32 *words;
++	u32 sum = 0;
++
++	mutex_lock(&voice.lock);
++	if (voice.mailbox) {
++		dma_sync_single_for_cpu(voice.dev, voice.mailbox_dsp,
++					VOICE_MAILBOX_SIZE, DMA_FROM_DEVICE);
++		words = (const u32 *)voice.mailbox;
++		for (i = 0; i < VOICE_MAILBOX_SIZE / 4; i++) {
++			u32 word = READ_ONCE(words[i]);
++
++			used += !!word;
++			sum = rol32(sum, 1) ^ word;
++		}
++	}
++	mutex_unlock(&voice.lock);
++
++	return sysfs_emit(buf, "%u of %u words used, checksum %08x\n", used,
++			  (unsigned int)VOICE_MAILBOX_SIZE / 4, sum);
++}
++static DEVICE_ATTR_ADMIN_RO(mailbox);
++
++static struct attribute *voice_attrs[] = {
++	&dev_attr_stage.attr,
++	&dev_attr_mute.attr,
++	&dev_attr_mailbox.attr,
++	NULL
++};
++ATTRIBUTE_GROUPS(voice);
++
++static int voice_probe(struct platform_device *pdev)
++{
++	struct of_phandle_args args;
++	int ret;
++
++	ret = of_parse_phandle_with_fixed_args(pdev->dev.of_node, "iommus", 2, 0, &args);
++	if (ret)
++		return dev_err_probe(&pdev->dev, ret, "no iommus\n");
++	of_node_put(args.np);
++
++	ret = dma_set_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(32));
++	if (ret)
++		return ret;
++
++	mutex_lock(&voice.lock);
++	voice.dev = &pdev->dev;
++	voice.sid = args.args[0] & 0xf;
++	mutex_unlock(&voice.lock);
++
++	return mhi_satellite_register_notifier(&voice_satellite_nb);
++}
++
++static void voice_remove(struct platform_device *pdev)
++{
++	mhi_satellite_unregister_notifier(&voice_satellite_nb);
++
++	mutex_lock(&voice.lock);
++	voice_close();
++	mhi_satellite_hold(false);
++
++	/*
++	 * Leak the mailbox: there is no command to make the DSP forget it, and
++	 * it may still write there.
++	 */
++	voice.mailbox = 0;
++	voice.mailbox_set = false;
++	memset(voice.handle, 0, sizeof(voice.handle));
++	voice.attached = false;
++	voice.started = false;
++	voice.broken = false;
++	voice.stage = STAGE_OFF;
++	voice.dev = NULL;
++	mutex_unlock(&voice.lock);
++}
++
++static const struct of_device_id voice_match[] = {
++	{ .compatible = "qcom,q6voice" },
++	{}
++};
++MODULE_DEVICE_TABLE(of, voice_match);
++
++static struct platform_driver voice_driver = {
++	.probe = voice_probe,
++	.remove = voice_remove,
++	.driver = {
++		.name = "q6voice",
++		.of_match_table = voice_match,
++		.dev_groups = voice_groups,
++	},
++};
++
++static int voice_apr_probe(struct apr_device *adev)
++{
++	int svc = (uintptr_t)of_device_get_match_data(&adev->dev);
++
++	mutex_lock(&voice.cmd_lock);
++	voice.svc[svc] = adev;
++	mutex_unlock(&voice.cmd_lock);
++
++	if (svc != SVC_MVM)
++		return 0;
++	return of_platform_populate(adev->dev.of_node, NULL, NULL, &adev->dev);
++}
++
++static void voice_apr_remove(struct apr_device *adev)
++{
++	int svc = (uintptr_t)of_device_get_match_data(&adev->dev);
++
++	/*
++	 * The DSP is gone, or the module: close the call while commands can
++	 * still be answered, then make the rest fail at once.
++	 */
++	mutex_lock(&voice.lock);
++	voice_close();
++	mutex_unlock(&voice.lock);
++
++	mutex_lock(&voice.cmd_lock);
++	voice.svc[svc] = NULL;
++	mutex_unlock(&voice.cmd_lock);
++
++	if (svc == SVC_MVM)
++		of_platform_depopulate(&adev->dev);
++}
++
++static const struct of_device_id voice_apr_match[] = {
++	{ .compatible = "qcom,q6mvm", .data = (void *)SVC_MVM },
++	{ .compatible = "qcom,q6cvs", .data = (void *)SVC_CVS },
++	{ .compatible = "qcom,q6cvp", .data = (void *)SVC_CVP },
++	{}
++};
++MODULE_DEVICE_TABLE(of, voice_apr_match);
++
++static struct apr_driver voice_apr_driver = {
++	.probe = voice_apr_probe,
++	.remove = voice_apr_remove,
++	.callback = voice_apr_callback,
++	.driver = {
++		.name = "q6voice-apr",
++		.of_match_table = voice_apr_match,
++	},
++};
++
++static int __init voice_init(void)
++{
++	int ret;
++
++	mutex_init(&voice.lock);
++	mutex_init(&voice.cmd_lock);
++	spin_lock_init(&voice.reply_lock);
++	init_completion(&voice.done);
++
++	ret = platform_driver_register(&voice_driver);
++	if (ret)
++		return ret;
++
++	ret = apr_driver_register(&voice_apr_driver);
++	if (ret)
++		platform_driver_unregister(&voice_driver);
++	return ret;
++}
++module_init(voice_init);
++
++static void __exit voice_exit(void)
++{
++	apr_driver_unregister(&voice_apr_driver);
++	platform_driver_unregister(&voice_driver);
++}
++module_exit(voice_exit);
++
++MODULE_DESCRIPTION("Call audio through the Qualcomm audio DSP");
++MODULE_LICENSE("GPL");
