@@ -66,7 +66,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 
 | Feature | Status | Notes |
 |---|---|---|
-| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth |
+| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth. Was silent once after several sleeps, until a reboot |
 | VoLTE | ❌ Broken | Calls drop to 2G |
 | SMS | ✅ Works | |
 | Mobile data | ✅ Works | 4G and 5G |

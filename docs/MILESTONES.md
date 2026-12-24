@@ -123,7 +123,13 @@ Works since kernel r28. What it took:
 Tested on r28, unplugged: three calls and SMS woke the phone almost at once, and
 ringing stopped when the caller hung up. Open:
 
-- answering a call that woke the phone, a long sleep, standby drain
+- a long sleep (over 5 minutes) and standby drain
+- **call audio was silent for one whole boot**, a reboot fixed it. No errors, and
+  the log looks the same as with sound. In that boot the first call with audio
+  came after 8 sleeps, the last one 4 minutes long. In the good boot the first
+  one came before any sleep, and calls after sleeps of up to 85 s had sound, also
+  one that woke the phone. So either the first call must come before a sleep, or
+  a longer sleep breaks it. Not known yet
 - the phone stays awake for a while after a settings save
 - the 2 ms polling still runs while the phone is awake and may not be needed now
 - mobile data doesn't wake the phone: ModemManager and NetworkManager disconnect
