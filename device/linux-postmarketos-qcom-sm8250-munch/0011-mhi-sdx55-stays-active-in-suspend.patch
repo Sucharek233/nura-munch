@@ -260,6 +260,20 @@
  				parse_xfer_event(mhi_cntrl, local_rp, mhi_chan);
  			}
  			break;
+@@ -1201,8 +1217,12 @@
+ 		/*
+ 		 * We may have a pending event but not allowed to
+ 		 * process it since we are probably in a suspended state,
+-		 * so trigger a resume.
++		 * so trigger a resume. That alone doesn't end suspend-to-idle,
++		 * which only looks at hard wakeup events. A device that stays
++		 * active must not wait: this one crashes if it isn't answered.
+ 		 */
++		if (mhi_cntrl->no_m3)
++			pm_wakeup_dev_event(mhi_cntrl->cntrl_dev, 0, true);
+ 		mhi_trigger_resume(mhi_cntrl);
+ 
+ 		return;
 --- a/net/qrtr/mhi.c
 +++ b/net/qrtr/mhi.c
 @@ -170,9 +170,10 @@
