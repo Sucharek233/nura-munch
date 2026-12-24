@@ -22,8 +22,9 @@ from munch's own stock device tree and firmware.
 
 ## Status
 
-See [STATUS.md](STATUS.md). Hardware facts and where each one comes from:
-[docs/HARDWARE.md](docs/HARDWARE.md).
+What works and what doesn't: [STATUS.md](STATUS.md). Technical details and
+history: [docs/MILESTONES.md](docs/MILESTONES.md). Hardware facts and where each
+one comes from: [docs/HARDWARE.md](docs/HARDWARE.md).
 
 ## Known behaviour
 
@@ -43,6 +44,7 @@ See [STATUS.md](STATUS.md). Hardware facts and where each one comes from:
   One SIM works in either slot.
 - **Calls work**, on the earpiece and the loudspeaker. They drop to 2G, there is
   no VoLTE yet. The loudspeaker is kept 5 dB quieter in calls than in media.
+- **An incoming call doesn't wake a sleeping phone yet.**
 
 ## Building
 

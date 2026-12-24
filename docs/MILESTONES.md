@@ -1,0 +1,130 @@
+# Milestones
+
+Technical details and history behind [STATUS.md](../STATUS.md).
+
+✅ done · 🚧 in progress · ❌ not started
+
+| | Milestone | State |
+|---|---|---|
+| M0 | Repo, packages, CI | 🚧 CI run pending |
+| M1 | Boot with a munch device tree | ✅ |
+| M2 | Display and touch | ✅ except 60 Hz |
+| M3 | Battery and charging | 🚧 |
+| M4 | Audio | ✅ |
+| M5 | Haptics | ✅ |
+| M6 | Sensors | 🚧 proximity missing |
+| M7 | Modem, calls, GPS | 🚧 |
+| M8 | Cameras | ❌ |
+| M9 | Suspend, thermal, long soak test | 🚧 |
+
+## M0: repo, packages, CI
+
+- Builds locally with pmbootstrap. The CI run comes at the end.
+
+## M1: munch device tree
+
+No alioth device tree any more. GPU, display, touch, Wi-Fi, Bluetooth, USB
+gadget and USB host work. Changes from the alioth DTS it started from (see
+`git log -- device/linux-postmarketos-qcom-sm8250-munch/sm8250-xiaomi-munch.dts`):
+
+- regulators set to stock munch values (L13A, L5C, L3C, PM8008 LDOs)
+- battery: 4500 mAh, charge voltage 4.45 V (stock non-FCC float)
+- fuel gauge: BQ27Z561 on i2c16 instead of the unused PM8150B FG
+- removed alioth cameras and CS35L41 amps (they touched munch's
+  fingerprint rail and the TFA9874 reset line)
+- FSA4480 moved to i2c11; AW86927 haptics added on i2c15
+- munch's own firmware (zap, ADSP, SLPI); CDSP/Venus off (no firmware yet)
+
+## M2: display and touch
+
+- Native L11R panel driver (0004) at 120 Hz; touch on the FT3658U id (0005).
+- Screen off/on works.
+- 60 Hz: phosh reverts to 120 Hz on apply. Parked.
+
+## M3: battery and charging
+
+- BQ27Z561 fuel gauge reads.
+- PD negotiates 9 V/3 A, but charging is slow (~0.7 A into the battery) even
+  with the 0003 TCPM input-limit patch. Fast charge is capped at 1.5 A.
+- The charge pumps (67 W) have no driver. Parked.
+
+## M4: audio
+
+- **Speakers:** 2x TFA9874 on TERT MI2S through mainline tfa987x and the sm8250
+  sound card, left = top, right = bottom, UCM "Speaker".
+- **Crackle at 90-100%:** no limiter and no speaker protection (Android runs it
+  in the DSP). The amps' boost converter is off on purpose for that reason, and
+  is the likely cause. Options: lower amp gain or a limiter.
+- **Microphones:** WCD938x on SoundWire. Main mic (AMIC1/ADC1) is UCM "Mic", top
+  mic (AMIC5/ADC4) is "Mic2", one at a time.
+- **Earpiece:** GPIO 127 switch, UCM "Earpiece".
+
+## M5: haptics
+
+- AW86927 driven at 170 Hz with a feedbackd theme; taps can be felt everywhere.
+
+## M6: sensors
+
+- Through the SLPI with munch's sensor registry: accelerometer (auto-rotate),
+  light, compass.
+- Proximity: the SSC exposes no proximity sensor (the TCS3701 doesn't come up).
+
+## M7: modem, calls, GPS
+
+SDX55, ported from alioth: kernel 0007, `munch-modem`, patched ModemManager.
+
+- **Network:** LTE, 5G, mobile data and SMS; starts at boot.
+- **Startup:** firmware goes out in 32 KB writes: registered 37 s after kernel
+  start instead of 78 s.
+- **SIMs:** works with both, or one in either slot (the both-slots-filled limit
+  seen on alioth does not apply here). With two, both register but ModemManager
+  uses one at a time. It can switch (0101, "SIM slot" in Settings or
+  `mmcli --set-primary-sim-slot`, 3 s); the choice is saved at shutdown and
+  restored at boot.
+- **SIM tray:** cards put in while running are set up by `munch-sim-watch`
+  (works with the real tray; keeping the selected SIM is only simulated).
+- **Careful:** never ask the modem to register within ~2 s of a SIM switch. It
+  got stuck searching on both SIMs until a reboot.
+- **Call audio** (`munch-callaudio`, patched `callaudiod`, kernel 0009): the DSP
+  and the modem exchange speech over MHI (`mhi_satellite`, `q6voice`). Both
+  directions, volume (through the amplifiers' gain) and the speaker button are
+  tested. The mute button isn't confirmed.
+- **Crash in a long suspend:** the modem asks the host to store its settings and
+  asserts when nobody answers. In place: WAKE# (GPIO 87) armed in the MHI driver,
+  radio off before shutdown, retries when the modem starts in crash dump mode,
+  and `munch-modem-recover` for a crashed modem. A 15 min suspend survived.
+- Not started: GPS, VoLTE.
+
+### Waking up on calls and data (open)
+
+- The WAKE# line itself can wake the phone: seen with a crashed modem holding it
+  low.
+- **Kernel r17** (link stays up): the modem survives sleep, but incoming data
+  doesn't wake the phone.
+- **r18, r19** (link off): the modem's link doesn't come back and the modem
+  crashes. Don't use.
+- **r20** (link up, PME armed): a quiet sleep is fine. Mobile data arriving in
+  sleep doesn't wake the phone, and the modem crashed right after waking.
+
+## M8: cameras
+
+- Not started. Wide and front first.
+
+## M9: suspend, thermal, soak test
+
+- **s2idle** suspend and resume work.
+- **Screen:** it stayed on into suspend, so the first power press after waking
+  turned it off. `munch-blank-before-sleep` now turns it off before sleep.
+- **SoC low-power states are never reached** (`qcom_stats` aosd/cxsd/ddr counts
+  stay 0). Measured about 185 mA asleep (59 mAh in 17 min, including ~2 min
+  awake), before the PCIe change below. The CPU cluster powers down and the audio
+  blocks suspend, but the ADSP never sleeps and USB, UFS and PCIe stayed powered.
+- Causes fixed so far:
+  - interconnect sync_state waited for a missing crypto driver and kept maximum
+    bandwidth votes: `fw_devlink.sync_state=timeout`
+  - the main mic stayed powered, codec outputs weren't routed in the DTS
+  - the Wi-Fi PCIe link stayed up in sleep: kernel 0010
+- **SLPI crash on every suspend:** the freezer made fastrpc repeat a pending call
+  (reproduced with SIGSTOP/SIGCONT on hexagonrpcd). Fixed by kernel 0008.
+- The phosh suspend button is enabled with `enable-suspend`.
+- Thermal and the long soak test: not started.
