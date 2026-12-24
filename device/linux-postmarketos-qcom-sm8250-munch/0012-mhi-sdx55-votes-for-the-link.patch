@@ -25,7 +25,7 @@
  #define MHI_PCI_DEFAULT_BAR_NUM 0
  
  #define MHI_POST_RESET_DELAY_MS 2000
-@@ -1784,6 +1788,58 @@
+@@ -1794,6 +1798,58 @@
  	dev_pm_clear_wake_irq(&pdev->dev);
  }
  
@@ -84,7 +84,7 @@
  static int mhi_pci_probe(struct pci_dev *pdev, const struct pci_device_id *id)
  {
  	const struct mhi_pci_dev_info *info = (struct mhi_pci_dev_info *) id->driver_data;
-@@ -1860,6 +1916,9 @@
+@@ -1876,6 +1932,9 @@
  	pci_write_config_dword(pdev, PCI_BASE_ADDRESS_3, upper_32_bits(pci_resource_start(pdev, 2)));
  	pci_set_master(pdev);
  

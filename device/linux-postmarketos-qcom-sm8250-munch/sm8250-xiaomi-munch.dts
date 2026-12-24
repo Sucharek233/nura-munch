@@ -858,7 +858,19 @@
 };
 
 /* SDX55 modem */
+&intc {
+	/* the lines and the doorbell of qcom,pcie2_msi in the stock kernel */
+	msi-controller;
+	mbi-ranges = <864 32>;
+	mbi-alias = <0x0 0x17a10000>;
+};
+
 &pcie2 {
+	/*
+	 * The MSI receiver of the controller itself misses the interrupts that
+	 * the modem's software sends, so let the modem ring at the GIC.
+	 */
+	msi-map = <0x0 &intc 0x0 0x10000>;
 	status = "okay";
 
 	pcie@0 {

@@ -1,0 +1,33 @@
+--- a/net/qrtr/ns.c
++++ b/net/qrtr/ns.c
+@@ -5,6 +5,7 @@
+  * Copyright (c) 2020, Linaro Ltd.
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/qrtr.h>
+ #include <linux/workqueue.h>
+@@ -218,6 +219,7 @@
+ 	struct qrtr_server *srv;
+ 	struct qrtr_node *node;
+ 	unsigned long index;
++	int tries = 100;
+ 	int ret;
+ 
+ 	node = node_get(qrtr_ns.local_node);
+@@ -226,7 +228,13 @@
+ 
+ 	/* Announce the list of servers registered in this node */
+ 	xa_for_each(&node->servers, index, srv) {
+-		ret = service_announce_new(sq, srv);
++		/*
++		 * Nothing goes out before our own HELLO, and the one of a fast
++		 * remote can get here first. It says HELLO only once, without
++		 * another try it never hears of our services.
++		 */
++		while ((ret = service_announce_new(sq, srv)) == -EAGAIN && tries--)
++			msleep(10);
+ 		if (ret < 0) {
+ 			if (ret == -ENODEV)
+ 				continue;
