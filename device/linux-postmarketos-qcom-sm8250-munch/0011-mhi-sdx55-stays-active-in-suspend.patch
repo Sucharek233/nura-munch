@@ -1,0 +1,162 @@
+--- a/drivers/pci/controller/dwc/pcie-designware-host.c
++++ b/drivers/pci/controller/dwc/pcie-designware-host.c
+@@ -38,6 +38,9 @@
+ 	if (!msi_lib_init_dev_msi_info(dev, domain, real_parent, info))
+ 		return false;
+ 
++	/* the chained parent interrupts are never masked in suspend-to-idle */
++	info->chip->flags |= IRQCHIP_SKIP_SET_WAKE;
++
+ #ifdef CONFIG_SMP
+ 	info->chip->irq_ack = dw_irq_noop;
+ 	info->chip->irq_pre_redirect = irq_chip_pre_redirect_parent;
+--- a/drivers/bus/mhi/host/pci_generic.c
++++ b/drivers/bus/mhi/host/pci_generic.c
+@@ -1369,6 +1369,7 @@
+ 	struct work_struct recovery_work;
+ 	struct work_struct mission_mode_work;
+ 	bool force_suspend;
++	bool awake;	/* left in D0 with its interrupts on in system suspend */
+ 	struct timer_list health_check_timer;
+ 	unsigned long status;
+ 	bool reset_on_remove;
+@@ -2103,6 +2104,15 @@
+ 		return -EBUSY;
+ 	}
+ 
++	if (mhi_cntrl->no_m3 && pdev->device == 0x0306) {
++		/* no D3, no bus master off: it has to reach memory and MSI */
++		pdev->skip_bus_pm = true;
++		mhi_pdev->awake = true;
++		if (enable_irq_wake(mhi_cntrl->irq[0]))
++			dev_warn(&pdev->dev, "its messages can't wake the system\n");
++		return 0;
++	}
++
+ pci_suspend:
+ 	pci_disable_device(pdev);
+ 	pci_wake_from_d3(pdev, true);
+@@ -2120,6 +2130,12 @@
+ 	if (!test_and_clear_bit(MHI_PCI_DEV_SUSPENDED, &mhi_pdev->status))
+ 		return 0;
+ 
++	if (mhi_pdev->awake) {
++		mhi_pdev->awake = false;
++		disable_irq_wake(mhi_cntrl->irq[0]);
++		goto mhi_resume;
++	}
++
+ 	err = pci_enable_device(pdev);
+ 	if (err)
+ 		goto err_recovery;
+@@ -2127,6 +2143,7 @@
+ 	pci_set_master(pdev);
+ 	pci_wake_from_d3(pdev, false);
+ 
++mhi_resume:
+ 	if (!test_bit(MHI_PCI_DEV_STARTED, &mhi_pdev->status) ||
+ 			mhi_cntrl->ee != MHI_EE_AMSS)
+ 		return 0; /* Nothing to do at MHI level */
+@@ -2159,6 +2176,11 @@
+ 	return 0;
+ }
+ 
++static bool sdx_awake = true;
++module_param(sdx_awake, bool, 0644);
++MODULE_PARM_DESC(sdx_awake,
++		 "Leave the modem active in system suspend, so that its messages wake the system");
++
+ /*
+  * Downstream (mhi_qcom.c, MHI_CB_EE_MISSION_MODE) forces a suspend the moment
+  * the device reaches mission mode - the comment there reads "so device can
+@@ -2180,6 +2202,9 @@
+ 	msleep(200);
+ 
+ 
++	/* this cycle has to be a real one, also after a modem restart */
++	mhi_pdev->mhi_cntrl.no_m3 = false;
++
+ 	/* every control channel already has buffers posted by now */
+ 	mhi_pdev->force_suspend = true;
+ 	err = mhi_pci_runtime_suspend(dev);
+@@ -2196,6 +2221,15 @@
+ 	pci_restore_state(pdev);
+ 
+ 	err = mhi_pci_runtime_resume(dev);
++
++	/*
++	 * In M3 this modem holds back what it has for us and does not signal it
++	 * in any way: neither WAKE# nor PME while the link is up, and the link
++	 * does not come back when it was off. It also crashes when it can't
++	 * store its settings. Stock never uses M3 for system suspend either
++	 * (qcom,drv-supported), only the host side is paused.
++	 */
++	mhi_pdev->mhi_cntrl.no_m3 = sdx_awake;
+ }
+ 
+ static int  __maybe_unused mhi_pci_suspend(struct device *dev)
+@@ -2246,11 +2280,23 @@
+ 	return 0;
+ }
+ 
++static int __maybe_unused mhi_pci_resume_noirq(struct device *dev)
++{
++	struct mhi_pci_device *mhi_pdev = dev_get_drvdata(dev);
++
++	/* nothing was lost, and restoring MSI could drop a message */
++	if (mhi_pdev && mhi_pdev->awake)
++		to_pci_dev(dev)->state_saved = false;
++
++	return 0;
++}
++
+ static const struct dev_pm_ops mhi_pci_pm_ops = {
+ 	SET_RUNTIME_PM_OPS(mhi_pci_runtime_suspend, mhi_pci_runtime_resume, NULL)
+ #ifdef CONFIG_PM_SLEEP
+ 	.suspend = mhi_pci_suspend,
+ 	.resume = mhi_pci_resume,
++	.resume_noirq = mhi_pci_resume_noirq,
+ 	.freeze = mhi_pci_freeze,
+ 	.thaw = mhi_pci_restore,
+ 	.poweroff = mhi_pci_freeze,
+--- a/drivers/bus/mhi/host/main.c
++++ b/drivers/bus/mhi/host/main.c
+@@ -1062,6 +1062,14 @@
+ 				mhi_chan = &mhi_cntrl->mhi_chan[chan];
+ 				if (!mhi_chan->configured)
+ 					break;
++				/*
++				 * Such a device isn't told to hold its messages,
++				 * so one can arrive when userspace is frozen
++				 * already: don't fall asleep over it.
++				 */
++				if (mhi_cntrl->no_m3 &&
++				    mhi_chan->dir == DMA_FROM_DEVICE)
++					pm_wakeup_dev_event(mhi_cntrl->cntrl_dev, 0, true);
+ 				parse_xfer_event(mhi_cntrl, local_rp, mhi_chan);
+ 			}
+ 			break;
+--- a/net/qrtr/mhi.c
++++ b/net/qrtr/mhi.c
+@@ -170,9 +170,10 @@
+ 	state = mhi_get_mhi_state(mhi_dev->mhi_cntrl);
+ 	/*
+ 	 * If the device is in suspend state, then no need for the
+-	 * client driver to unprepare the channels.
++	 * client driver to unprepare the channels. A device without M3 stays
++	 * active and keeps its channels as well.
+ 	 */
+-	if (state == MHI_STATE_M3)
++	if (state == MHI_STATE_M3 || mhi_dev->mhi_cntrl->no_m3)
+ 		return 0;
+ 
+ 	mhi_unprepare_from_transfer(mhi_dev);
+@@ -193,7 +194,7 @@
+ 	 * in suspend callback, therefore no need to prepare channels when
+ 	 * resume.
+ 	 */
+-	if (state == MHI_STATE_M3)
++	if (state == MHI_STATE_M3 || mhi_dev->mhi_cntrl->no_m3)
+ 		return 0;
+ 
+ 	rc = mhi_prepare_for_transfer(mhi_dev);
