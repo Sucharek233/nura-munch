@@ -129,7 +129,13 @@ ringing stopped when the caller hung up. Open:
   came after 8 sleeps, the last one 4 minutes long. In the good boot the first
   one came before any sleep, and calls after sleeps of up to 85 s had sound, also
   one that woke the phone. So either the first call must come before a sleep, or
-  a longer sleep breaks it. Not known yet
+  a longer sleep breaks it. Not known yet, parked. To pick it up again:
+  1. After a call with sound, sleep 5 minutes or more, then answer a call.
+     Silent: the long sleep breaks it.
+  2. With sound: reboot, sleep a few times, then make the first call. Silent:
+     the first call has to come before a sleep.
+  3. Don't reboot once it is silent: look at the DSP's MHI channels (50, 51)
+     and the voice session in that state
 - the phone stays awake for a while after a settings save
 - the 2 ms polling still runs while the phone is awake and may not be needed now
 - mobile data doesn't wake the phone: ModemManager and NetworkManager disconnect
