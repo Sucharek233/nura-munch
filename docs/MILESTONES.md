@@ -89,6 +89,8 @@ SDX55, ported from alioth: kernel 0007, `munch-modem`, patched ModemManager.
   and the modem exchange speech over MHI (`mhi_satellite`, `q6voice`). Both
   directions, volume (through the amplifiers' gain) and the speaker button are
   tested. The mute button isn't confirmed.
+- **Bluetooth in calls:** no call audio over Bluetooth. After a call, the output
+  doesn't switch back to the headphones that were active before it.
 - **Crash in a long suspend:** the modem asks the host to store its settings and
   asserts when nobody answers. In place: WAKE# (GPIO 87) armed in the MHI driver,
   radio off before shutdown, retries when the modem starts in crash dump mode,

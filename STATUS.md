@@ -55,7 +55,8 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Feature | Status | Notes |
 |---|---|---|
 | Wi-Fi | ✅ Works | |
-| Bluetooth | ✅ Works | Bluetooth audio is untested |
+| Bluetooth | ✅ Works | |
+| Bluetooth audio | 🟡 Partial | Media works, and the output can be switched. No call audio, and the output doesn't go back to the headphones after a call |
 | NFC | ❔ Untested | |
 | GPS | ❌ Broken | Not started |
 | USB networking | ✅ Works | |
@@ -65,7 +66,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 
 | Feature | Status | Notes |
 |---|---|---|
-| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker. An incoming call doesn't wake a sleeping phone |
+| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth. An incoming call doesn't wake a sleeping phone |
 | VoLTE | ❌ Broken | Calls drop to 2G |
 | SMS | ✅ Works | |
 | Mobile data | ✅ Works | 4G and 5G |
