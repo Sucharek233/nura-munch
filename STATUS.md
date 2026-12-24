@@ -31,7 +31,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Charging | 🟡 Partial | Slow, about 0.7 A into the battery |
 | 67 W fast charging | ❌ Broken | The charge pumps have no driver yet |
 | Suspend | 🟡 Partial | Sleeps and wakes, but the chip never reaches its deepest sleep: about 185 mA |
-| Waking up for calls | ❌ Broken | In progress. Mobile data doesn't wake the phone either |
+| Waking up for calls and SMS | ✅ Works | Rings almost at once. The modem also wakes the phone now and then to save its settings. Mobile data doesn't wake it |
 
 ### Multimedia
 
@@ -66,13 +66,13 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 
 | Feature | Status | Notes |
 |---|---|---|
-| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth. An incoming call doesn't wake a sleeping phone |
+| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth |
 | VoLTE | ❌ Broken | Calls drop to 2G |
 | SMS | ✅ Works | |
 | Mobile data | ✅ Works | 4G and 5G |
 | Dual SIM | 🟡 Partial | One SIM is used at a time, switching takes about 3 s |
 | Inserting a SIM while running | ✅ Works | |
-| Modem after suspend | 🟡 Partial | Can crash while the phone sleeps. A reboot brings it back |
+| Modem after suspend | ✅ Works | Since kernel r28, in short sleeps. No long test yet |
 
 ### Sensors
 

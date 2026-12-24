@@ -97,16 +97,37 @@ SDX55, ported from alioth: kernel 0007, `munch-modem`, patched ModemManager.
   and `munch-modem-recover` for a crashed modem. A 15 min suspend survived.
 - Not started: GPS, VoLTE.
 
-### Waking up on calls and data (open)
+### Waking up on calls and SMS
 
-- The WAKE# line itself can wake the phone: seen with a crashed modem holding it
-  low.
-- **Kernel r17** (link stays up): the modem survives sleep, but incoming data
-  doesn't wake the phone.
-- **r18, r19** (link off): the modem's link doesn't come back and the modem
-  crashes. Don't use.
-- **r20** (link up, PME armed): a quiet sleep is fine. Mobile data arriving in
-  sleep doesn't wake the phone, and the modem crashed right after waking.
+Works since kernel r28. What it took:
+
+- **The modem stays active in suspend** (kernel 0011), like stock's
+  `qcom,drv-supported`. In MHI M3 it holds its messages back without any signal
+  (no WAKE#, no PME), and with the link off (r18, r19) it doesn't come back.
+- **Its interrupts go to the GIC** (`mbi-ranges` and `msi-map` in the device
+  tree), the same doorbell and lines as `qcom,pcie2_msi` in stock. The MSI
+  receiver of the PCIe controller only got the interrupts of the data rings. All
+  other messages were polled every 2 ms, and polling stops in suspend. The modem
+  crashed when nobody answered its request to save its settings (EFS). That
+  crash is what woke the phone for calls on r22 and r23.
+- **Its messages are hard wakeup events** (kernel 0011). Suspend-to-idle ignores
+  soft ones.
+- With real interrupts the modem starts to talk at once, which broke its start:
+  - its HELLO came before ours, so our services (tqftpserv) were never announced:
+    kernel 0013 retries
+  - the M3 cycle after the start hit the file loading: it now runs before the
+    channels open, like in stock
+- **Votes for CX and memory bandwidth** (kernel 0012) follow stock. They did not
+  fix the crash by themselves.
+
+Tested on r28, unplugged: three calls and SMS woke the phone almost at once, and
+ringing stopped when the caller hung up. Open:
+
+- answering a call that woke the phone, a long sleep, standby drain
+- the phone stays awake for a while after a settings save
+- the 2 ms polling still runs while the phone is awake and may not be needed now
+- mobile data doesn't wake the phone: ModemManager and NetworkManager disconnect
+  it before sleep
 
 ## M8: cameras
 

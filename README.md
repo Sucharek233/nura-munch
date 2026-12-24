@@ -44,7 +44,7 @@ one comes from: [docs/HARDWARE.md](docs/HARDWARE.md).
   One SIM works in either slot.
 - **Calls work**, on the earpiece and the loudspeaker. They drop to 2G, there is
   no VoLTE yet. The loudspeaker is kept 5 dB quieter in calls than in media.
-- **An incoming call doesn't wake a sleeping phone yet.**
+- **Calls and SMS wake a sleeping phone.**
 
 ## Building
 
