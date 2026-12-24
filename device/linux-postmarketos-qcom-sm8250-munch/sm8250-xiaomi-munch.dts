@@ -872,6 +872,11 @@
 		wwan@0 {
 			compatible = "qcom,sdx55m", "pci17cb,0306";
 			reg = <0x10000 0x0 0x0 0x0 0x0>;
+
+			/* held by the MHI driver, also in system suspend */
+			power-domains = <&rpmhpd RPMHPD_CX>;
+			interconnects = <&aggre1_noc MASTER_PCIE_2 0 &mc_virt SLAVE_EBI_CH0 0>;
+			interconnect-names = "pcie-mem";
 		};
 	};
 };
