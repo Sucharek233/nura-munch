@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=18
+pkgrel=19
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -53,6 +53,7 @@ source="
 	0008-misc-fastrpc-freeze-in-place.patch
 	0009-call-audio-mhi-satellite-q6voice.patch
 	0010-pci-qcom-no-hotplug-slots.patch
+	0011-pci-qcom-retry-link-after-d3cold.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -103,4 +104,5 @@ f50f110396df6dc7d8007d9ebce88b4ae79a1d44c98d24a5119fd8f5567ff200db761f2b6c8a59bd
 214a24428c681c7ea41afe615f47a3df55785e40f33629b2d7ff65889f01d774640eaf29d25d227f319146232f3aecc3b2dfedd798f022e73ce6916c5e2098fd  0008-misc-fastrpc-freeze-in-place.patch
 93805c1508aadfb2c9bc7c9c441625bf9da2a8dedd46ed3aceb3378b5ecce3d38dfe9559d4272f18acede3f3ea80d5d874070b356671d913391906e824598e51  0009-call-audio-mhi-satellite-q6voice.patch
 b21a3a1b7d0baf8a2991aaa86829265dfee02aadfa6601fe8233f8258d2cdbfa6dd4081232ac921f86b260b5f08a7f27355bd0f38b14f7c549772afa48031a87  0010-pci-qcom-no-hotplug-slots.patch
+029588fbd56423bd66ad6c6dfdd72b44d263947e895e0ba8281ba67abcdffca375c1d6b06cd8e50d677e4cf63039d5361b37a8ef20260cc27c084d987c875f73  0011-pci-qcom-retry-link-after-d3cold.patch
 "
