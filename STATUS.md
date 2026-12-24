@@ -47,7 +47,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Ultra-wide camera | ❌ Broken | Not started |
 | Macro camera | ❌ Broken | Not started |
 | Front camera | ❌ Broken | Not started |
-| Camera flash | ❔ Untested | |
+| Camera flash | ✅ Works | Flashlight, with brightness slider |
 | IR blaster | ❌ Broken | Described in the device tree, driver not enabled |
 
 ### Connectivity
