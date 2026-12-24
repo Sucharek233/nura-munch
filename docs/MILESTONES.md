@@ -67,6 +67,9 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
 
 - Through the SLPI with munch's sensor registry: accelerometer (auto-rotate),
   light, compass.
+- Gyroscope: works, about 26 values per second. iio-sensor-proxy has no interface
+  for it, nor for raw accelerometer values. `munch-sensors` shows them, also as
+  CSV or JSON. Only checked lying still so far.
 - Proximity: the SSC exposes no proximity sensor (the TCS3701 doesn't come up).
 
 ## M7: modem, calls, GPS

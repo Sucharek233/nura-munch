@@ -57,7 +57,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Wi-Fi | ✅ Works | |
 | Bluetooth | ✅ Works | |
 | Bluetooth audio | 🟡 Partial | Media works, and the output can be switched. No call audio, and the output doesn't go back to the headphones after a call |
-| NFC | ❔ Untested | |
+| NFC | 🟡 Partial | The chip finds and identifies tags (tested with a Type 2 tag). No app or service for it installed yet |
 | GPS | ❌ Broken | Not started |
 | USB networking | ✅ Works | |
 | USB OTG | ✅ Works | |
@@ -79,7 +79,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Feature | Status | Notes |
 |---|---|---|
 | Accelerometer | ✅ Works | Auto-rotate |
-| Gyroscope | ❔ Untested | |
+| Gyroscope | ✅ Works | Live values with `munch-sensors`, apps can't use it yet |
 | Magnetometer | ✅ Works | Compass |
 | Ambient light | ✅ Works | |
 | Proximity | ❌ Broken | The sensor doesn't show up, so the screen stays on in calls |
