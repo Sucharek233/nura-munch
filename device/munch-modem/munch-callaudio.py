@@ -38,6 +38,7 @@ RANGE_DB = 30
 # The loudspeakers distort at full level, there is no speaker protection
 SPEAKER_DB = -5
 CARD = "alsa_output.platform-sound."
+MIC = "alsa_input.platform-sound."
 
 log = logging.getLogger("callaudio")
 
@@ -49,8 +50,10 @@ class CallAudio:
         self.watch = None
         self.gain = None
         self.bottom = True
+        self.mono_mic = False   # for the call
         # an earlier run may not have got to it
         self.set_gain(AMP_GAIN)
+        self.control("TX_AIF1_CAP Mixer DEC1", 1)
         self.on = False
         self.muted = False
         self.retry = 0
@@ -184,8 +187,41 @@ class CallAudio:
                             "name=" + name, str(value)], check=True, timeout=5)
             return True
         except (OSError, subprocess.SubprocessError) as e:
-            log.error("%s %d: %s", name, value, e)
+            log.error("%s %s: %s", name, value, e)
             return False
+
+    def set_stereo_mic(self, allowed):
+        """Calls get one microphone, the DSP needs a mono port. The stereo
+        microphone is reduced to the bottom one. The port takes its number of
+        channels when it opens, so close it for the change."""
+        mics = []
+        try:
+            out = subprocess.run(["amixer", "-c", "0", "cget",
+                                  "name=TX SMIC MUX1"], check=True, timeout=5,
+                                 stdout=subprocess.PIPE, text=True).stdout
+            stereo = ": values=0" not in out
+            if stereo:
+                out = subprocess.run(["pactl", "list", "short", "sources"],
+                                     check=True, timeout=5,
+                                     stdout=subprocess.PIPE, text=True).stdout
+                mics = [name for name in out.split() if name.startswith(MIC)]
+        except (OSError, subprocess.SubprocessError) as e:
+            log.error("microphone: %s", e)
+            stereo = False
+        self.suspend(mics, 1)
+        self.control("TX_AIF1_CAP Mixer DEC1", int(allowed))
+        if stereo:
+            self.control("TX SMIC MUX0", "ADC3" if allowed else "ADC0")
+        self.suspend(mics, 0)
+        self.mono_mic = not allowed
+
+    def suspend(self, sources, on):
+        for name in sources:
+            try:
+                subprocess.run(["pactl", "suspend-source", name, str(on)],
+                               check=True, timeout=5)
+            except (OSError, subprocess.SubprocessError) as e:
+                log.error("microphone: %s", e)
 
     def watch_volume(self):
         self.watch = subprocess.Popen(["pactl", "subscribe"],
@@ -232,6 +268,8 @@ class CallAudio:
             return False
         if not self.streams_alive():
             self.close_streams()
+            if not self.mono_mic:
+                self.set_stereo_mic(False)
             self.open_streams()
             self.watch_volume()
         self.tries += 1
@@ -263,6 +301,8 @@ class CallAudio:
             log.info("call audio off")
             self.on = False
         self.close_streams()
+        if self.mono_mic:
+            self.set_stereo_mic(True)
         self.set_gain(AMP_GAIN)
         self.set_bottom(True)
 

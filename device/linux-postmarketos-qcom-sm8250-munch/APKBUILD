@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=37
+pkgrel=39
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -62,6 +62,7 @@ source="
 	0017-media-munch-camera-sensors.patch
 	0018-media-camss-sm8250-c-phy.patch
 	0019-media-camss-set-the-camnoc-clock.patch
+	0020-asoc-sm8250-two-microphones.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -121,4 +122,5 @@ f9148ee7bb15fe93e458c61c8bed9e3974b6ea857be6839c9750631ca3c54a2ecbf1584bc442e10e
 d446fba3863a59cbcaaeabf4ad2ed3ad53545d3c30a1c7577c08788093656e7d97ebbd0c99ca8129eb29fc0c6335795f3614f486ce2743d53287f3feb7a01341  0017-media-munch-camera-sensors.patch
 6a2508dcf58c035e0bc4b4f129b323b6a3220b8a91b5364858f0fd2860e4baaa3d3a9fe1015ca57627e812111307f933d86c4c1e6e47d301874ef6b11e1af5a9  0018-media-camss-sm8250-c-phy.patch
 433942856e1346129e706fb864fecabaf4e1fe66747f1f0a02629025aa02f1985bbab84182e0317ee6d95e6a36d9c27fec871b0ff0c0cb7608b40989df0dd428  0019-media-camss-set-the-camnoc-clock.patch
+a97945c0831ff9d9779a9f174085aa1e3e5884f4252497eb272e1966bc3421d677353874be11f2c1ef12b0268573550ebd5badb95af940cd17e7a1577cca2b89  0020-asoc-sm8250-two-microphones.patch
 "

@@ -1,0 +1,128 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] ASoC: qcom: sm8250: record from two microphones at once
+
+The TX macro only remembered the last decimator that was switched on, so its
+count and mask of the channels went wrong with two. Use the mask itself. The
+microphone port is stereo for a stereo stream with two microphones, and mono
+otherwise, which is what calls need.
+---
+--- a/sound/soc/codecs/lpass-tx-macro.c
++++ b/sound/soc/codecs/lpass-tx-macro.c
+@@ -272,7 +272,6 @@
+ 	struct tx_mute_work tx_mute_dwork[NUM_DECIMATORS];
+ 	unsigned long active_ch_mask[TX_MACRO_MAX_DAIS];
+ 	unsigned long active_ch_cnt[TX_MACRO_MAX_DAIS];
+-	int active_decimator[TX_MACRO_MAX_DAIS];
+ 	struct regmap *regmap;
+ 	struct clk *mclk;
+ 	struct clk *npl;
+@@ -889,19 +888,15 @@
+ 	struct tx_macro *tx = snd_soc_component_get_drvdata(component);
+ 
+ 	if (enable) {
+-		if (tx->active_decimator[dai_id] == dec_id)
++		if (test_and_set_bit(dec_id, &tx->active_ch_mask[dai_id]))
+ 			return 0;
+ 
+-		set_bit(dec_id, &tx->active_ch_mask[dai_id]);
+ 		tx->active_ch_cnt[dai_id]++;
+-		tx->active_decimator[dai_id] = dec_id;
+ 	} else {
+-		if (tx->active_decimator[dai_id] == -1)
++		if (!test_and_clear_bit(dec_id, &tx->active_ch_mask[dai_id]))
+ 			return 0;
+ 
+ 		tx->active_ch_cnt[dai_id]--;
+-		clear_bit(dec_id, &tx->active_ch_mask[dai_id]);
+-		tx->active_decimator[dai_id] = -1;
+ 	}
+ 	snd_soc_dapm_mixer_update_power(widget->dapm, kcontrol, enable, update);
+ 
+@@ -1194,20 +1189,16 @@
+ 	struct tx_macro *tx = snd_soc_component_get_drvdata(component);
+ 	u8 decimator;
+ 
+-	/* active decimator not set yet */
+-	if (tx->active_decimator[dai->id] == -1)
+-		return 0;
+-
+-	decimator = tx->active_decimator[dai->id];
+-
+-	if (mute)
+-		snd_soc_component_write_field(component,
+-					      CDC_TXn_TX_PATH_CTL(decimator),
+-					      CDC_TXn_PGA_MUTE_MASK, 0x1);
+-	else
+-		snd_soc_component_update_bits(component,
+-					      CDC_TXn_TX_PATH_CTL(decimator),
+-					      CDC_TXn_PGA_MUTE_MASK, 0x0);
++	for_each_set_bit(decimator, &tx->active_ch_mask[dai->id], TX_MACRO_DEC_MAX) {
++		if (mute)
++			snd_soc_component_write_field(component,
++						      CDC_TXn_TX_PATH_CTL(decimator),
++						      CDC_TXn_PGA_MUTE_MASK, 0x1);
++		else
++			snd_soc_component_update_bits(component,
++						      CDC_TXn_TX_PATH_CTL(decimator),
++						      CDC_TXn_PGA_MUTE_MASK, 0x0);
++	}
+ 
+ 	return 0;
+ }
+@@ -2314,11 +2305,6 @@
+ 
+ 	tx->dev = dev;
+ 
+-	/* Set active_decimator default value */
+-	tx->active_decimator[TX_MACRO_AIF1_CAP] = -1;
+-	tx->active_decimator[TX_MACRO_AIF2_CAP] = -1;
+-	tx->active_decimator[TX_MACRO_AIF3_CAP] = -1;
+-
+ 	/* set MCLK and NPL rates */
+ 	ret = clk_set_rate(tx->mclk, MCLK_FREQ);
+ 	if (ret)
+--- a/sound/soc/qcom/sm8250.c
++++ b/sound/soc/qcom/sm8250.c
+@@ -109,6 +109,23 @@
+ 	return ret;
+ }
+ 
++/* The number of microphones that are switched on */
++static unsigned int sm8250_num_mics(struct snd_soc_pcm_runtime *rtd)
++{
++	unsigned int tx_mask, rx_mask, tx_num, rx_num, mics = 0;
++	struct snd_soc_dai *codec_dai;
++	int i;
++
++	for_each_rtd_codec_dais(rtd, i, codec_dai) {
++		tx_mask = rx_mask = tx_num = rx_num = 0;
++		if (!snd_soc_dai_get_channel_map(codec_dai, &tx_num, &tx_mask,
++						 &rx_num, &rx_mask))
++			mics = max(mics, tx_num);
++	}
++
++	return mics;
++}
++
+ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
+ 				     struct snd_pcm_hw_params *params)
+ {
+@@ -117,11 +134,16 @@
+ 	struct snd_interval *channels = hw_param_interval(params,
+ 					SNDRV_PCM_HW_PARAM_CHANNELS);
+ 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
++	unsigned int stream_channels = channels->min;
+ 
+ 	rate->min = rate->max = 48000;
+ 	channels->min = channels->max = 2;
+-	/* one microphone at a time, and calls need the port to be mono */
+-	if (snd_soc_rtd_to_cpu(rtd, 0)->id == TX_CODEC_DMA_TX_3)
++	/*
++	 * A mono stream needs a mono port, or the DSP mixes in the other
++	 * microphone. Calls need one as well, they switch one microphone off.
++	 */
++	if (snd_soc_rtd_to_cpu(rtd, 0)->id == TX_CODEC_DMA_TX_3 &&
++	    (stream_channels < 2 || sm8250_num_mics(rtd) < 2))
+ 		channels->min = channels->max = 1;
+ 	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
+ 

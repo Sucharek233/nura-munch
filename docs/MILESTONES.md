@@ -56,7 +56,12 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
   in the DSP). The amps' boost converter is off on purpose for that reason, and
   is the likely cause. Options: lower amp gain or a limiter.
 - **Microphones:** WCD938x on SoundWire. Main mic (AMIC1/ADC1) is UCM "Mic", top
-  mic (AMIC5/ADC4) is "Mic2", one at a time.
+  mic (AMIC5/ADC4) is "Mic2", both together (stereo, top is left) are "Mic3".
+  PulseAudio opens the PCM before it enables the device, and the driver takes the
+  SoundWire channels and decimators at that moment: they have to stay on, or
+  changing the microphone gives silence. Calls need a mono port, so
+  `munch-callaudio` reduces the stereo mic to the bottom one. Checked on r39 by
+  signal level, not yet in a real call.
 - **Earpiece:** GPIO 127 switch, UCM "Earpiece".
 
 ## M5: haptics

@@ -41,7 +41,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Video decoding (hardware) | ⛔ Off | Plays H.264 and HEVC, but skipping can freeze the whole phone, so it is off by default. Videos play on the CPU. Cause unknown, see [milestones](docs/MILESTONES.md) |
 | Speakers | ✅ Works | Stereo. Crackle at 90-100% volume, no speaker protection |
 | Earpiece | ✅ Works | |
-| Microphones | ✅ Works | Main and top, one at a time |
+| Microphones | ✅ Works | Main, top, or both as a stereo microphone. Calls use one |
 | USB-C headphones (analog) | ❔ Untested | |
 | Main camera | ✅ Works | 16 MP mode, 30 fps, photos and videos. Autofocus works most of the time but is slow, no tap to focus. Only tested with the OV64B40 module |
 | Ultra-wide camera | ✅ Works | 30 fps. Noisy, colours not calibrated |
