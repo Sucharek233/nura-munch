@@ -84,7 +84,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Ambient light | ✅ Works | |
 | Proximity | ❌ Broken | No real sensor: Android measures with ultrasound through the earpiece, not ported yet. The screen stays on in calls |
 | Haptics | ✅ Works | |
-| Fingerprint | ❌ Broken | Looks possible if the phone has the Goodix sensor, not started |
+| Fingerprint | 🟡 Partial | Goodix sensor only: enrolling and matching work. Settings and the lock screen are connected but not confirmed yet. Phones with the FPC sensor: not supported |
 
 ### Miscellaneous
 

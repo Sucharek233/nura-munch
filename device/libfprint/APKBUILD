@@ -1,0 +1,57 @@
+# Alpine's package plus a driver for the fingerprint sensor of the POCO F4
+# Contributor: Timo Teräs <timo.teras@iki.fi>
+# Contributor: Jakub Jirutka <jakub@jirutka.cz>
+# Maintainer: Timo Teräs <timo.teras@iki.fi>
+pkgname=libfprint
+pkgver=1.94.100
+pkgrel=0
+pkgdesc="Library for fingerprint readers"
+url="https://fprint.freedesktop.org/"
+arch="aarch64"
+license="LGPL-2.1-or-later"
+makedepends="
+	eudev-dev
+	glib-dev
+	gobject-introspection-dev
+	libgudev-dev
+	libgusb-dev
+	meson
+	openssl-dev
+	pixman-dev
+	"
+subpackages="$pkgname-dev $pkgname-udev"
+source="https://gitlab.freedesktop.org/libfprint/libfprint/-/archive/v$pkgver/libfprint-v$pkgver.tar.gz
+	hack-generate-rules-instead-of-hwdb.patch
+	0001-drivers-add-goodixqsee.patch
+	"
+builddir="$srcdir/$pkgname-v$pkgver"
+
+build() {
+	abuild-meson \
+		-Dgtk-examples=false \
+		-Ddoc=false \
+		-Dudev_hwdb=disabled \
+		-Dudev_rules=enabled \
+		-Dinstalled-tests=false \
+		output
+	meson compile -C output
+
+	# See comment in hack-generate-rules-instead-of-hwdb.patch.
+	HACK_GEN_RULES=1 ./output/libfprint/fprint-list-udev-hwdb > 60-fprint-autosuspend.rules
+}
+
+check() {
+	meson test -C output --print-errorlogs goodix-qsee-proto
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install -C output --no-rebuild
+
+	install -Dm644 60-fprint-autosuspend.rules -t "$pkgdir"/usr/lib/udev/rules.d/
+}
+
+sha512sums="
+c7a167b849fd3cd0ccc861d4c021568209eedab038bbbff160825af41efaf5db55d1c38da98419fa034333820b90152dc94a975825d5d646f3f1ef7f8d04e299  libfprint-v1.94.100.tar.gz
+5997cb0e3bfc0f625a0803d2d59fa55ce34baf7aee7c4fb3d82c74ea680d916a4e1294bbaf97a4567053672f1115d51f2a8b887927af063e2750e6a0e40d8d64  hack-generate-rules-instead-of-hwdb.patch
+84c9d46f3084c959abc9545fe04a37165cb8d7c275e7dd0b290795fa66c18153b7e482ccfaa4713c8bc4d59bd88753744120ebae12dfa3f8ec2f692bb023c057  0001-drivers-add-goodixqsee.patch
+"

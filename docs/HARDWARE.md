@@ -378,6 +378,10 @@ Notes:
 | Data path | SPI is TrustZone-owned (no Linux SPI node) | – |
 | Secure apps | `gfmun` (Goodix, 32-bit) and `fpcmun` (FPC1511, 64-bit) on the modem partition, chosen by Android at runtime (`persist.vendor.sys.fp.vendor`) | stock munch_global_images_OS1.0.12.0.ULMMIXM_14.0, NON-HLOS.bin |
 | Linux | Goodix works on the Xiaomi Pad 5 Pro 5G (same SoC, app `gfenu`, same IRQ GPIO) with out-of-tree drivers: https://github.com/wrobelda/goodix-fp-spi-linux (sensor driver, QSEECOM TEE driver, qsee-supplicant, libfprint branch). No equivalent known for FPC | – |
+| Our unit | Goodix, module by Ofilm, 160 x 36 pixels, 25 samples per finger | tested |
+| Messages | `gfmun` has the commands of `gfenu` but another layout: header 96 instead of 100 bytes, the block at the end of the IRQ message at 0x4fcc0 instead of 0x4fce4. The table is in `goodix-qsee-proto.c` (libfprint patch) | libgf_hal.so of the same ROM |
+| Enrolling | `gfmun` accepts a token with only the challenge filled in, no signature by Android's gatekeeper needed | tested |
+| Files | The app writes calibration and encrypted templates through `qsee-supplicant` to `/var/lib/qsee-supplicant`; Android's own files stay untouched | tested |
 | Beware | Never enable the sensor's SPI controller in Linux: it belongs to TrustZone, and touching it hangs the SoC (reported for the POCO F1) | https://github.com/yarons/beryllium_fpc |
 
 ---
@@ -530,7 +534,7 @@ Not in stock: BD, PMOS and WoA all use `gpio-reserved-ranges = <28 4>, <40 4>`. 
 10. **USB.** Alioth-style DTs enable QMP SuperSpeed. Munch stock is **high-speed only** (SS PHYs disabled, nop USB3 PHY).
 11. **HAK status.** device.conf (19 Nov) says sensors are "missing" and cellular "missing"; README (30 Nov) says sensors work and the modem reaches mission mode. README is newer.
 12. **TFA "0x0c74".** This is the revision **value** read from register 0x03, not a register address.
-13. **Dual-source charge pumps and fingerprint.** BQ25970 vs LN8000 at the same bus position, and Goodix vs FPC with different rails (L13A 3.0 V vs L5C 1.8 V). Which parts this unit has is unknown; HAK probes the charge pump at runtime.
+13. **Dual-source charge pumps and fingerprint.** BQ25970 vs LN8000 at the same bus position, and Goodix vs FPC with different rails (L13A 3.0 V vs L5C 1.8 V). This unit has Goodix; the charge pump is unknown, HAK probes the charge pump at runtime.
 
 ---
 
@@ -539,7 +543,7 @@ Not in stock: BD, PMOS and WoA all use `gpio-reserved-ranges = <28 4>, <40 4>`. 
 1. GPIO 50: muxed in `sde_dsi_active` together with panel reset. Is it a panel power enable (e.g. DVDD), and must it be driven?
 2. OLED DVDD 1.2 V LDO (GPIO 69): no consumer phandle in stock. Does the panel need it toggled, or is it left on by the bootloader?
 3. Which NFC chip is fitted (SN100 vs PN557)? This decides between the mainline `nxp-nci` driver and a vendor driver.
-4. Which charge pump (BQ25970 vs LN8000) and which fingerprint vendor (Goodix vs FPC) is on the target unit? This affects which rail (L13A or L5C) may be enabled.
+4. Which charge pump (BQ25970 vs LN8000) is on the target unit? (The fingerprint sensor is Goodix, on L13A.)
 5. Mainline drivers: TFA9874 support in `tfa989x`, AW86927 upstream version, LN8000/BQ25970 (likely none), FT3658U (WoA out-of-tree). All need checking against the target kernel.
 6. Is the second flash/torch channel (flash_1/torch_1, enabled in stock) wired? Is the rear flash a single LED or a dual-CCT LED?
 7. CCI slave addresses of the EEPROMs are not in the DT (they are in the CamX module bins).

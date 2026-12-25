@@ -58,6 +58,20 @@
 		mdm2ap-errfatal-gpios = <&tlmm 1 GPIO_ACTIVE_HIGH>;
 	};
 
+	/*
+	 * Goodix sensor in the power key. Its SPI controller belongs to the
+	 * secure world and must stay disabled here.
+	 */
+	fingerprint {
+		compatible = "xiaomi,munch-fingerprint";
+		interrupts-extended = <&tlmm 23 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&vreg_l13a_3p0>;
+		firmware-name = "gfmun";
+		pinctrl-0 = <&fingerprint_default>;
+		pinctrl-names = "default";
+	};
+
 	/* Switches the top amp between the top speaker and the earpiece */
 	earpiece_switch: earpiece-switch {
 		compatible = "simple-audio-mux";
@@ -1523,6 +1537,22 @@
 			function = "gpio";
 			drive-strength = <2>;
 			bias-pull-up;
+		};
+	};
+
+	fingerprint_default: fingerprint-default-state {
+		irq-pins {
+			pins = "gpio23";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		reset-pins {
+			pins = "gpio24";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
 		};
 	};
 

@@ -1,0 +1,34 @@
+# Lets trusted applications in the phone's secure world store files.
+# The fingerprint application keeps its calibration and the (encrypted)
+# fingerprint templates in /var/lib/qsee-supplicant.
+# Based on the packaging in upstream's packaging/alpine.
+pkgname=qsee-supplicant
+pkgver=0.1.1
+pkgrel=0
+pkgdesc="Userspace services for Qualcomm QSEECOM trusted applications"
+url="https://github.com/wrobelda/qsee-supplicant"
+arch="aarch64"
+license="BSD-2-Clause AND BSD-3-Clause-Clear"
+makedepends="linux-headers"
+subpackages="$pkgname-doc"
+_commit="5ea41d1b3c98edd03ad4e643b3bc72ff72cee074"
+source="$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz"
+builddir="$srcdir/$pkgname-$_commit"
+
+build() {
+	make
+}
+
+check() {
+	make check
+}
+
+package() {
+	make DESTDIR="$pkgdir" install-bin install-systemd install-doc
+	install -Dm644 LICENSE LICENSES/BSD-3-Clause-Clear.txt -t \
+		"$pkgdir/usr/share/licenses/$pkgname/"
+}
+
+sha512sums="
+93bc25e9cdda5b74cb4969da197527a8faf3f235fcc1aef8dfe96226540345dc34ef7d22d3975cdc826be2f7f485a9cd706fa5727d83bf38a7b3cf257970c22a  qsee-supplicant-5ea41d1b3c98edd03ad4e643b3bc72ff72cee074.tar.gz
+"

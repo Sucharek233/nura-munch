@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=39
+pkgrel=40
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -63,6 +63,8 @@ source="
 	0018-media-camss-sm8250-c-phy.patch
 	0019-media-camss-set-the-camnoc-clock.patch
 	0020-asoc-sm8250-two-microphones.patch
+	0021-input-goodix-fingerprint-sensor.patch
+	0022-tee-qseecom-trusted-applications.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -101,8 +103,8 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-ee1bd82ae4cdcbc066cc46c815e23901442d3b08ee62c3268ea38fd869aa58d693ac0c1501bb23c1b39d77b4b90374d5f8fb86cb4783edae4cc84e1adebe196f  config-postmarketos-qcom-sm8250-munch.aarch64
-b72c097a09ade236dc9bb3da96310969e5969e52d09f7b38e32314aff3ee83def6178d72fd9839a9dd19d3c0723932c6ee75440bb0bdea5929b5152dfc4e0682  sm8250-xiaomi-munch.dts
+09163ae221a39627c4b16459c23bbe2957e14a2b35e818917806d8a5080a99f676a9cd394ec8fcc966fe25217987251c1413699f0ea8a2997f12b9b20a6e799e  config-postmarketos-qcom-sm8250-munch.aarch64
+53f81d8f34a1cf791becb500daf7ffd8595dd1b2c61e5c24e044c70852446486b62afa5e9627e9e9aa788c4063d5bb8f5395511ee384e3e3068a7cd125abeedd  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
@@ -123,4 +125,6 @@ d446fba3863a59cbcaaeabf4ad2ed3ad53545d3c30a1c7577c08788093656e7d97ebbd0c99ca8129
 6a2508dcf58c035e0bc4b4f129b323b6a3220b8a91b5364858f0fd2860e4baaa3d3a9fe1015ca57627e812111307f933d86c4c1e6e47d301874ef6b11e1af5a9  0018-media-camss-sm8250-c-phy.patch
 433942856e1346129e706fb864fecabaf4e1fe66747f1f0a02629025aa02f1985bbab84182e0317ee6d95e6a36d9c27fec871b0ff0c0cb7608b40989df0dd428  0019-media-camss-set-the-camnoc-clock.patch
 a97945c0831ff9d9779a9f174085aa1e3e5884f4252497eb272e1966bc3421d677353874be11f2c1ef12b0268573550ebd5badb95af940cd17e7a1577cca2b89  0020-asoc-sm8250-two-microphones.patch
+6a4030875446a8505a75a88b0f9e67197680f9abc06e2f6676979d778ca7491375e6e28fb3b046c305f15b611b3481ce6eaf74d76286bce96b5fbb01bf71a1be  0021-input-goodix-fingerprint-sensor.patch
+116e893d378dca2fadce23cb986c7176270a8d6ca6a31ec6b2f99233e7c34185b9f718bdbfad252cc06a00d8df55135ccc6d8d145b6d1c19cc365bf18f54b7bb  0022-tee-qseecom-trusted-applications.patch
 "

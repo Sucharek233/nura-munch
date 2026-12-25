@@ -1,0 +1,3 @@
+# Load the sensor's application into the secure world; its name comes from the
+# device tree. From https://github.com/wrobelda/goodix-fp-spi-linux
+ACTION=="add", SUBSYSTEM=="misc", KERNEL=="goodix_fp", TEST=="device/firmware_name", TAG+="systemd", PROGRAM="/usr/bin/systemd-escape --template=qsee-app-loader@.service $attr{device/firmware_name}", ENV{SYSTEMD_WANTS}+="%c"

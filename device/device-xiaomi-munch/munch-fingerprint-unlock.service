@@ -1,0 +1,9 @@
+[Unit]
+Description=Unlock the screen with the fingerprint sensor
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/libexec/munch-fingerprint-unlock
+Restart=on-failure
+RestartSec=5
