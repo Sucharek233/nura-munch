@@ -211,9 +211,10 @@ and bandwidth votes for the video chip, and CPU frequency scaling switched off.
 
 Fine tuning, for later:
 
-- Noise: the software picks full gain (16x), and in the ultra-wide's 1632x1224
-  mode only half of the possible exposure time (1250 of 2476 lines).
-- Colours and black level per sensor (tuning files), libcamera sensor helpers.
+- Noise: in dim rooms exposure (33 ms) and gain (16x) are both at their limits,
+  more light needs fewer frames per second. The ultra-wide's 1632x1224 mode had
+  the wrong link frequency and only half the exposure time, fixed in patch 0016.
+- Colours and black level per sensor (tuning files).
 - Bitrate of recorded videos.
 - Analogue gain of the macro camera, its steps aren't documented.
 - Autofocus: done in our `libcamera` package (patch 0003): it measures the

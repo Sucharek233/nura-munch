@@ -5,6 +5,8 @@ The 3264x2448 and 1632x1224 modes reset the sensor after the register list of
 the link frequency was written. That lost the PLL setup for the 19.2 MHz input
 clock: the sensor ran at 80% of its speed, 24 fps instead of 30, and at another
 link frequency than announced. Leave the clocks to the link frequency's list.
+The 1632x1224 mode has the line and frame length of the 3264x2448 one and is made
+for the same clocks, so announce that link frequency for it, not half of it.
 
 Also report which part of the pixel array a mode reads, libcamera asks for it.
 ---
@@ -135,6 +137,15 @@ Also report which part of the pixel array a mode reads, libcamera asks for it.
  			.hts = 1932,
  			.vts_def = 2482,
  			.vts_min = 2482,
+@@ -1583,7 +1622,7 @@
+ 				 ARRAY_SIZE(lane_4_mode_1632x1224),
+ 				.regs = lane_4_mode_1632x1224,
+ 			},
+-			.link_freq_index = 1,
++			.link_freq_index = 0,
+ 			.data_lanes = 4,
+ 			.default_mbus_index = OV8856_MEDIA_BUS_FMT_SBGGR10_1X10,
+ 		}}
 @@ -2195,6 +2234,46 @@
  	return 0;
  }
