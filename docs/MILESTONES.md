@@ -112,7 +112,12 @@ SDX55, ported from alioth: kernel 0007, `munch-modem`, patched ModemManager.
   asserts when nobody answers. In place: WAKE# (GPIO 87) armed in the MHI driver,
   radio off before shutdown, retries when the modem starts in crash dump mode,
   and `munch-modem-recover` for a crashed modem. A 15 min suspend survived.
-- Not started: GPS, VoLTE.
+- **GPS** is in the modem, through ModemManager (QMI LOC). It starts locked, and
+  ModemManager then fails with `Couldn't start GPS engine: ... 'GeneralError'`.
+  `munch-modem` unlocks it (`qmicli --loc-set-engine-lock=none`). Behind a
+  window: position after 24 s, 9 to 10 satellites, HDOP 0.5. No assistance data
+  is used, and only GPS satellites show up in the reports.
+- Not started: VoLTE.
 
 ### Waking up on calls and SMS
 

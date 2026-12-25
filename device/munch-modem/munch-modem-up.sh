@@ -77,6 +77,10 @@ ip link set mhi_hwip0 up
 ip link show rmnet0 >/dev/null 2>&1 || ip link add rmnet0 link mhi_hwip0 type rmnet mux_id 1
 ip link set rmnet0 up mtu 1500
 
+# The modem starts with GPS locked and answers "GeneralError" to starting it.
+# This only allows it, it stays off until something asks for a position.
+q --loc-set-engine-lock=none >> "$MODEM_LOG" 2>&1 || log "GPS stays locked"
+
 # At boot ModemManager is ordered after us (drop-in) and starts now. If this
 # is a manual run it is already up and has to look again; not blocking, since
 # that job waits for this script to finish.

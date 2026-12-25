@@ -58,7 +58,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Bluetooth | ✅ Works | |
 | Bluetooth audio | 🟡 Partial | Media works, and the output can be switched. No call audio, and the output doesn't go back to the headphones after a call |
 | NFC | 🟡 Partial | The chip finds and identifies tags (tested with a Type 2 tag). No app or service for it installed yet |
-| GPS | ❌ Broken | Not started |
+| GPS | 🟡 Partial | The modem finds the position (24 s behind a window) and the location service may use it. Not confirmed yet: apps, and after a reboot |
 | USB networking | ✅ Works | |
 | USB OTG | ✅ Works | |
 
