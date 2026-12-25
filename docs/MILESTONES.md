@@ -14,7 +14,7 @@ Technical details and history behind [STATUS.md](../STATUS.md).
 | M5 | Haptics | ✅ |
 | M6 | Sensors | 🚧 proximity missing |
 | M7 | Modem, calls, GPS | 🚧 |
-| M8 | Cameras | ❌ |
+| M8 | Cameras | 🚧 |
 | M9 | Suspend, thermal, long soak test | 🚧 |
 
 ## M0: repo, packages, CI
@@ -190,7 +190,36 @@ and bandwidth votes for the video chip, and CPU frequency scaling switched off.
 
 ## M8: cameras
 
-- Not started. Wide and front first.
+- **Ultra-wide (OV8856):** upstream driver. Its BGGR modes reset the sensor
+  after the clock setup, so it ran at 24 fps instead of 30 (patch 0016, which
+  also adds the crop rectangles libcamera asks for). `ov8856.yaml` has the black
+  level and borrowed colour matrices.
+- **Front (IMX596), macro (GC02M1), main (OV64B40 or IMX582):** no drivers in
+  Linux. `munch-camera` (patch 0017) covers them all and loads their register
+  tables from the firmware package. It tells the two main sensors apart by their
+  chip ID. Tables and wiring were proven by the hakios port.
+- **Main camera link:** the OV64B40 uses C-PHY, which camss didn't support
+  (patch 0018, register values from the Android kernel). camss also never set the
+  clock of the path to the memory: at 19.2 MHz the writer gave up after the first
+  frame (patch 0019).
+- The camera names come from `50-munch-cameras.conf` (WirePlumber).
+- A regulator voltage between two steps makes the driver refuse the whole PMIC.
+  L3C at 1.21 V meant no storage and no display, so no boot.
+  `scripts/check-regulators.py` runs before every build and catches that.
+- All connected sensors must probe, or no camera shows up at all: camss waits
+  for every one of them.
+
+Fine tuning, for later:
+
+- Noise: the software picks full gain (16x), and in the ultra-wide's 1632x1224
+  mode only half of the possible exposure time (1250 of 2476 lines).
+- Exposure starts dark and takes a while to settle.
+- Colours and black level per sensor (tuning files), libcamera sensor helpers.
+- Bitrate of recorded videos.
+- Analogue gain of the macro camera, its steps aren't documented.
+- Autofocus: the main camera has a fixed default position for now, and it is out
+  of focus there. The motor (DW9800V) takes positions through `focus_absolute`.
+- Phones with the Ofilm module (IMX582, D-PHY) need another link in the dts.
 
 ## M9: suspend, thermal, soak test
 

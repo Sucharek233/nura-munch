@@ -1,0 +1,1180 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] media: add a driver for the POCO F4's camera sensors
+
+IMX596 (front), GC02M1 (macro), OV64B40 or IMX582 (main): none of them has a
+driver in Linux. Their register tables come from the vendor's sensor module
+files and are loaded as firmware. How the main camera's two sensors are told
+apart, and the Sony gain formula, are from the hakios port.
+---
+--- a/drivers/media/i2c/Kconfig
++++ b/drivers/media/i2c/Kconfig
+@@ -376,6 +376,17 @@
+ 	  To compile this driver as a module, choose M here: the
+ 	  module will be called mt9v111.
+ 
++config VIDEO_MUNCH_CAMERA
++	tristate "Xiaomi POCO F4 camera sensors"
++	depends on COMMON_CLK && I2C
++	help
++	  Front (IMX596), macro (GC02M1) and main (OV64B40 or IMX582) camera
++	  sensors of the Xiaomi POCO F4 (munch). Their register tables are
++	  loaded as firmware.
++
++	  To compile this driver as a module, choose M here: the
++	  module will be called munch-camera.
++
+ config VIDEO_OG01A1B
+ 	tristate "OmniVision OG01A1B sensor support"
+ 	select V4L2_CCI_I2C
+--- a/drivers/media/i2c/Makefile
++++ b/drivers/media/i2c/Makefile
+@@ -84,6 +84,7 @@
+ obj-$(CONFIG_VIDEO_MT9V011) += mt9v011.o
+ obj-$(CONFIG_VIDEO_MT9V032) += mt9v032.o
+ obj-$(CONFIG_VIDEO_MT9V111) += mt9v111.o
++obj-$(CONFIG_VIDEO_MUNCH_CAMERA) += munch-camera.o
+ obj-$(CONFIG_VIDEO_OG01A1B) += og01a1b.o
+ obj-$(CONFIG_VIDEO_OG0VE1B) += og0ve1b.o
+ obj-$(CONFIG_VIDEO_OS05B10) += os05b10.o
+--- /dev/null
++++ b/drivers/media/i2c/munch-camera.c
+@@ -0,0 +1,1139 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Front, macro and main camera sensors of the Xiaomi POCO F4 (munch)
++ *
++ * The register tables come from the vendor's sensor module files, converted to
++ * the "RWCTAB02" format and loaded as firmware:
++ *
++ *   "RWCTAB02"
++ *   u32 slave, address bytes, data bytes, id register, id, id mask, lane map,
++ *       number of modes
++ *   per mode, u32: width, height, x, y, lanes, C-PHY, settle, pixel clock,
++ *       line length, frame length, fps * 1000, data type
++ *   the power up and the power down sequence: name[8], u32 count, entries
++ *   u32 number of tables, per table: name[8], u32 count, entries
++ *   entry: u16 address, u16 data, u8 address bytes, u8 data bytes, u8 operation,
++ *       u8 0, u32 delay in us
++ */
++
++#include <linux/clk.h>
++#include <linux/delay.h>
++#include <linux/firmware.h>
++#include <linux/gpio/consumer.h>
++#include <linux/i2c.h>
++#include <linux/math64.h>
++#include <linux/mod_devicetable.h>
++#include <linux/module.h>
++#include <linux/pm_runtime.h>
++#include <linux/property.h>
++#include <linux/regulator/consumer.h>
++#include <linux/unaligned.h>
++
++#include <media/v4l2-ctrls.h>
++#include <media/v4l2-device.h>
++#include <media/v4l2-fwnode.h>
++#include <media/v4l2-subdev.h>
++
++#define TAB_MAGIC	"RWCTAB02"
++#define TAB_HEADER	40
++#define TAB_MODE_SIZE	48
++#define TAB_ENTRY_SIZE	12
++#define TAB_NAME_SIZE	8
++
++#define MAX_SUPPLIES	5
++#define MAX_MODES	2
++#define BITS_PER_SAMPLE	10
++
++/* gain controls are linear, in 1/256 */
++#define GAIN_ONE	256
++
++/* DW9800V, the main camera's focus motor */
++#define VCM_ADDRESS	0x0c
++#define VCM_REG_ID	0x00
++#define VCM_ID		0xeb
++#define VCM_REG_CONTROL	0x02
++#define VCM_POWER_DOWN	0x01
++#define VCM_RINGING	0x02
++#define VCM_REG_POSITION 0x03
++#define VCM_REG_MODE	0x06
++#define VCM_REG_TIMING	0x07
++/* the vendor's values for the Sunny module: 400 steps, the first is far away */
++#define VCM_FIRST	180
++#define VCM_STEPS	400
++#define VCM_DEFAULT	100
++
++struct munch_cam;
++
++struct cam_mode {
++	unsigned int index;	/* in the table */
++	struct v4l2_rect crop;	/* in pixels of the array */
++};
++
++struct cam_sensor {
++	const char *name;
++	const char *table;
++	u32 code;
++	u32 array_width;
++	u32 array_height;
++	u32 vts_max;
++	u32 exposure_margin;
++	u32 gain_max;
++	unsigned int num_modes;
++	struct cam_mode modes[MAX_MODES];
++	int (*set_exposure)(struct munch_cam *cam, u32 lines);
++	int (*set_gain)(struct munch_cam *cam, u32 gain);
++	int (*set_vts)(struct munch_cam *cam, u32 lines);
++};
++
++struct cam_position {
++	/* in the order they are switched on */
++	const char *supplies[MAX_SUPPLIES];
++	unsigned int num_supplies;
++	unsigned int reset_delay_us;
++	bool has_vcm;
++	/* the sensors this phone can have here */
++	const struct cam_sensor *sensors[2];
++};
++
++struct cam_table {
++	const u8 *entries;
++	u32 count;
++};
++
++/* what the table says about a mode, and what follows from it */
++struct cam_timing {
++	u32 width;
++	u32 height;
++	u32 lanes;
++	u32 cphy;
++	u32 pixel_clock;
++	u32 vts;
++	u32 hts;		/* in pixels at pixel_clock */
++	struct cam_table regs;
++};
++
++struct munch_cam {
++	struct device *dev;
++	struct i2c_client *client;
++	struct i2c_client *vcm;
++	const struct cam_position *position;
++	const struct cam_sensor *sensor;
++	const struct firmware *fw;
++
++	struct clk *clk;
++	struct gpio_desc *reset;
++	struct regulator *supplies[MAX_SUPPLIES];
++
++	struct v4l2_subdev sd;
++	struct media_pad pad;
++	struct v4l2_ctrl_handler ctrls;
++	struct v4l2_ctrl *vblank;
++	struct v4l2_ctrl *hblank;
++	struct v4l2_ctrl *exposure;
++
++	u32 id_address;
++	u32 id_address_bytes;
++	u32 id_bytes;
++	u32 id;
++
++	struct cam_table init;
++	struct cam_table tpg_off;
++	struct cam_table on;
++	struct cam_table off;
++	struct cam_timing timing[MAX_MODES];
++	unsigned int cur_mode;
++	s64 link_freq;
++};
++
++static inline struct munch_cam *to_munch_cam(struct v4l2_subdev *sd)
++{
++	return container_of(sd, struct munch_cam, sd);
++}
++
++/* --- registers ----------------------------------------------------------- */
++
++static int cam_write(struct munch_cam *cam, u16 address, u8 address_bytes,
++		     u16 value, u8 value_bytes)
++{
++	u8 buf[4];
++	unsigned int n = 0;
++	int ret;
++
++	if (address_bytes == 2)
++		buf[n++] = address >> 8;
++	buf[n++] = address;
++	if (value_bytes == 2)
++		buf[n++] = value >> 8;
++	buf[n++] = value;
++
++	ret = i2c_master_send(cam->client, buf, n);
++	if (ret == n)
++		return 0;
++
++	dev_err_ratelimited(cam->dev, "writing register %#x failed: %d\n",
++			    address, ret);
++	return ret < 0 ? ret : -EIO;
++}
++
++static int cam_read(struct munch_cam *cam, u16 address, u8 address_bytes,
++		    u32 *value, u8 value_bytes)
++{
++	u8 reg[2], data[2] = {};
++	struct i2c_msg msgs[] = {
++		{ .addr = cam->client->addr, .len = address_bytes, .buf = reg },
++		{ .addr = cam->client->addr, .flags = I2C_M_RD,
++		  .len = value_bytes, .buf = data },
++	};
++	int ret;
++
++	if (address_bytes == 2)
++		put_unaligned_be16(address, reg);
++	else
++		reg[0] = address;
++
++	ret = i2c_transfer(cam->client->adapter, msgs, ARRAY_SIZE(msgs));
++	if (ret != ARRAY_SIZE(msgs))
++		return ret < 0 ? ret : -EIO;
++
++	*value = value_bytes == 2 ? get_unaligned_be16(data) : data[0];
++	return 0;
++}
++
++static int cam_write_table(struct munch_cam *cam, const struct cam_table *table)
++{
++	const u8 *e = table->entries;
++	u32 i, delay;
++	int ret;
++
++	for (i = 0; i < table->count; i++, e += TAB_ENTRY_SIZE) {
++		ret = cam_write(cam, get_unaligned_le16(e), e[4],
++				get_unaligned_le16(e + 2), e[5]);
++		if (ret)
++			return ret;
++
++		delay = get_unaligned_le32(e + 8);
++		if (delay)
++			fsleep(delay);
++	}
++
++	return 0;
++}
++
++/* the focus motor */
++
++static int vcm_write(struct munch_cam *cam, u8 reg, u8 value)
++{
++	return i2c_smbus_write_byte_data(cam->vcm, reg, value);
++}
++
++static int vcm_set_position(struct munch_cam *cam, u32 step)
++{
++	return i2c_smbus_write_word_swapped(cam->vcm, VCM_REG_POSITION,
++					    VCM_FIRST + step);
++}
++
++static int vcm_start(struct munch_cam *cam)
++{
++	int ret;
++
++	ret = vcm_write(cam, VCM_REG_CONTROL, 0);
++	if (ret)
++		return ret;
++	fsleep(1000);
++
++	return vcm_write(cam, VCM_REG_CONTROL, VCM_RINGING) ?:
++	       vcm_write(cam, VCM_REG_MODE, 0x00) ?:
++	       vcm_write(cam, VCM_REG_TIMING, 0x73);
++}
++
++/* Sony IMX */
++
++static int imx_set_exposure(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0x0202, 2, lines, 2);
++}
++
++static int imx_set_gain(struct munch_cam *cam, u32 gain)
++{
++	/* gain = 1024 / (1024 - code) */
++	return cam_write(cam, 0x0204, 2, 1024 - 1024 * GAIN_ONE / gain, 2);
++}
++
++static int imx_set_vts(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0x0340, 2, lines, 2);
++}
++
++/* GalaxyCore GC02M1: page 0 has the timing and the gain */
++
++static int gc_set_exposure(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0xfe, 1, 0, 1) ?:
++	       cam_write(cam, 0x03, 1, lines >> 8, 1) ?:
++	       cam_write(cam, 0x04, 1, lines & 0xff, 1);
++}
++
++static int gc_set_gain(struct munch_cam *cam, u32 gain)
++{
++	/*
++	 * Only the digital gain, its unit is 0x400. The steps of the analogue
++	 * gain (register 0xb6) aren't documented.
++	 */
++	u32 digital = gain * 0x400 / GAIN_ONE;
++
++	return cam_write(cam, 0xfe, 1, 0, 1) ?:
++	       cam_write(cam, 0xb1, 1, digital >> 8, 1) ?:
++	       cam_write(cam, 0xb2, 1, digital & 0xff, 1);
++}
++
++static int gc_set_vts(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0xfe, 1, 0, 1) ?:
++	       cam_write(cam, 0x41, 1, lines >> 8, 1) ?:
++	       cam_write(cam, 0x42, 1, lines & 0xff, 1);
++}
++
++/* OmniVision OV64B40 */
++
++static int ov64_set_exposure(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0x3500, 2, 0, 1) ?:
++	       cam_write(cam, 0x3501, 2, lines >> 8, 1) ?:
++	       cam_write(cam, 0x3502, 2, lines & 0xff, 1);
++}
++
++static int ov64_set_gain(struct munch_cam *cam, u32 gain)
++{
++	return cam_write(cam, 0x3508, 2, gain >> 8, 1) ?:
++	       cam_write(cam, 0x3509, 2, gain & 0xff, 1);
++}
++
++static int ov64_set_vts(struct munch_cam *cam, u32 lines)
++{
++	return cam_write(cam, 0x380e, 2, lines >> 8, 1) ?:
++	       cam_write(cam, 0x380f, 2, lines & 0xff, 1);
++}
++
++static const struct cam_sensor sensor_imx596 = {
++	.name = "imx596",
++	.table = "xiaomi/munch/camera/imx596.tab",
++	.code = MEDIA_BUS_FMT_SRGGB10_1X10,
++	.array_width = 5184,
++	.array_height = 3904,
++	.vts_max = 0xfff0,
++	.exposure_margin = 48,
++	.gain_max = 16 * GAIN_ONE,
++	.num_modes = 2,
++	.modes = {
++		{ 1, { 0, 0, 5184, 3904 } },
++		{ 2, { 0, 480, 5184, 2944 } },
++	},
++	.set_exposure = imx_set_exposure,
++	.set_gain = imx_set_gain,
++	.set_vts = imx_set_vts,
++};
++
++static const struct cam_sensor sensor_imx582 = {
++	.name = "imx582",
++	.table = "xiaomi/munch/camera/imx582.tab",
++	.code = MEDIA_BUS_FMT_SBGGR10_1X10,
++	.array_width = 8000,
++	.array_height = 6000,
++	.vts_max = 0xfff0,
++	.exposure_margin = 48,
++	.gain_max = 16 * GAIN_ONE,
++	.num_modes = 2,
++	.modes = {
++		{ 1, { 0, 0, 8000, 6000 } },
++		{ 2, { 0, 744, 8000, 4512 } },
++	},
++	.set_exposure = imx_set_exposure,
++	.set_gain = imx_set_gain,
++	.set_vts = imx_set_vts,
++};
++
++static const struct cam_sensor sensor_ov64b40 = {
++	.name = "ov64b40",
++	.table = "xiaomi/munch/camera/ov64b40.tab",
++	.code = MEDIA_BUS_FMT_SBGGR10_1X10,
++	.array_width = 9248,
++	.array_height = 6944,
++	.vts_max = 0xfff0,
++	.exposure_margin = 32,
++	.gain_max = 15 * GAIN_ONE,
++	.num_modes = 2,
++	.modes = {
++		{ 1, { 0, 0, 9248, 6944 } },
++		{ 2, { 0, 864, 9248, 5216 } },
++	},
++	.set_exposure = ov64_set_exposure,
++	.set_gain = ov64_set_gain,
++	.set_vts = ov64_set_vts,
++};
++
++static const struct cam_sensor sensor_gc02m1 = {
++	.name = "gc02m1",
++	.table = "xiaomi/munch/camera/gc02m1.tab",
++	.code = MEDIA_BUS_FMT_SRGGB10_1X10,
++	.array_width = 1600,
++	.array_height = 1200,
++	.vts_max = 0x3fff,
++	.exposure_margin = 16,
++	.gain_max = 8 * GAIN_ONE,
++	.num_modes = 1,
++	.modes = {
++		{ 0, { 0, 0, 1600, 1200 } },
++	},
++	.set_exposure = gc_set_exposure,
++	.set_gain = gc_set_gain,
++	.set_vts = gc_set_vts,
++};
++
++static const struct cam_position front_position = {
++	.supplies = { "avdd", "dovdd", "dvdd" },
++	.num_supplies = 3,
++	.reset_delay_us = 5000,
++	.sensors = { &sensor_imx596 },
++};
++
++static const struct cam_position macro_position = {
++	.supplies = { "dovdd", "avdd" },
++	.num_supplies = 2,
++	.reset_delay_us = 12000,
++	.sensors = { &sensor_gc02m1 },
++};
++
++static const struct cam_position main_position = {
++	.supplies = { "avdd", "avdd18", "dvdd", "dovdd", "vaf" },
++	.num_supplies = 5,
++	.reset_delay_us = 5000,
++	.has_vcm = true,
++	.sensors = { &sensor_ov64b40, &sensor_imx582 },
++};
++
++/* --- table file ---------------------------------------------------------- */
++
++static int cam_next_table(const struct firmware *fw, size_t *at,
++			  const u8 **name, struct cam_table *table)
++{
++	size_t left = fw->size - *at;
++	const u8 *p = fw->data + *at;
++
++	if (left < TAB_NAME_SIZE + 4)
++		return -EINVAL;
++
++	table->count = get_unaligned_le32(p + TAB_NAME_SIZE);
++	table->entries = p + TAB_NAME_SIZE + 4;
++	left -= TAB_NAME_SIZE + 4;
++	if (table->count > left / TAB_ENTRY_SIZE)
++		return -EINVAL;
++
++	*name = p;
++	*at += TAB_NAME_SIZE + 4 + table->count * TAB_ENTRY_SIZE;
++	return 0;
++}
++
++static bool cam_table_is(const u8 *name, const char *wanted)
++{
++	return !strncmp((const char *)name, wanted, TAB_NAME_SIZE);
++}
++
++static int cam_check_table(const struct cam_table *table)
++{
++	const u8 *e = table->entries;
++	u32 i;
++
++	for (i = 0; i < table->count; i++, e += TAB_ENTRY_SIZE)
++		if (!e[4] || e[4] > 2 || !e[5] || e[5] > 2 || e[6])
++			return -EINVAL;
++
++	return 0;
++}
++
++static int cam_parse_mode(struct munch_cam *cam, unsigned int i, u32 num_modes)
++{
++	const struct cam_mode *mode = &cam->sensor->modes[i];
++	struct cam_timing *t = &cam->timing[i];
++	const u8 *p;
++	u32 fps;
++
++	if (mode->index >= num_modes)
++		return -EINVAL;
++
++	p = cam->fw->data + TAB_HEADER + mode->index * TAB_MODE_SIZE;
++	t->width = get_unaligned_le32(p);
++	t->height = get_unaligned_le32(p + 4);
++	t->lanes = get_unaligned_le32(p + 16);
++	t->cphy = get_unaligned_le32(p + 20);
++	t->pixel_clock = get_unaligned_le32(p + 28);
++	t->vts = get_unaligned_le32(p + 36);
++	fps = get_unaligned_le32(p + 40);
++
++	if (!t->width || !t->height || !t->lanes || t->lanes > 4 ||
++	    !t->pixel_clock || t->vts <= t->height || !fps)
++		return -EINVAL;
++
++	/*
++	 * The line length is in units of the sensor's own clock. Userspace
++	 * wants the time a line takes, as pixels at the pixel rate.
++	 */
++	t->hts = div64_u64((u64)t->pixel_clock * 1000, (u64)t->vts * fps);
++	if (t->hts <= t->width)
++		return -EINVAL;
++
++	return 0;
++}
++
++static int cam_parse_tables(struct munch_cam *cam)
++{
++	const struct cam_sensor *sensor = cam->sensor;
++	const struct firmware *fw = cam->fw;
++	struct cam_table table;
++	u32 num_modes, num_tables, i, j;
++	const u8 *name;
++	char wanted[TAB_NAME_SIZE + 1];
++	size_t at;
++	int ret;
++
++	if (fw->size < TAB_HEADER || memcmp(fw->data, TAB_MAGIC, 8))
++		return -EINVAL;
++
++	cam->id_address_bytes = get_unaligned_le32(fw->data + 12);
++	cam->id_bytes = get_unaligned_le32(fw->data + 16);
++	cam->id_address = get_unaligned_le32(fw->data + 20);
++	cam->id = get_unaligned_le32(fw->data + 24);
++	num_modes = get_unaligned_le32(fw->data + 36);
++	if (!cam->id_address_bytes || cam->id_address_bytes > 2 ||
++	    !cam->id_bytes || cam->id_bytes > 2 ||
++	    num_modes > (fw->size - TAB_HEADER) / TAB_MODE_SIZE)
++		return -EINVAL;
++
++	for (i = 0; i < sensor->num_modes; i++) {
++		ret = cam_parse_mode(cam, i, num_modes);
++		if (ret)
++			return ret;
++	}
++
++	at = TAB_HEADER + num_modes * TAB_MODE_SIZE;
++	/* the two power sequences: done by hand in cam_power_on() and _off() */
++	for (i = 0; i < 2; i++) {
++		ret = cam_next_table(fw, &at, &name, &table);
++		if (ret)
++			return ret;
++	}
++
++	if (fw->size - at < 4)
++		return -EINVAL;
++	num_tables = get_unaligned_le32(fw->data + at);
++	at += 4;
++
++	for (i = 0; i < num_tables; i++) {
++		ret = cam_next_table(fw, &at, &name, &table) ?:
++		      cam_check_table(&table);
++		if (ret)
++			return ret;
++
++		if (cam_table_is(name, "init"))
++			cam->init = table;
++		else if (cam_table_is(name, "tpgoff"))
++			cam->tpg_off = table;
++		else if (cam_table_is(name, "on"))
++			cam->on = table;
++		else if (cam_table_is(name, "off"))
++			cam->off = table;
++
++		for (j = 0; j < sensor->num_modes; j++) {
++			snprintf(wanted, sizeof(wanted), "res%u",
++				 sensor->modes[j].index);
++			if (cam_table_is(name, wanted))
++				cam->timing[j].regs = table;
++		}
++	}
++
++	for (j = 0; j < sensor->num_modes; j++)
++		if (!cam->timing[j].regs.count)
++			return -EINVAL;
++
++	return cam->init.count && cam->on.count && cam->off.count ? 0 : -EINVAL;
++}
++
++/* --- power --------------------------------------------------------------- */
++
++static void cam_supplies_off(struct munch_cam *cam, unsigned int n)
++{
++	while (n--)
++		regulator_disable(cam->supplies[n]);
++}
++
++static int cam_power_on(struct device *dev)
++{
++	struct munch_cam *cam = to_munch_cam(dev_get_drvdata(dev));
++	unsigned int i;
++	int ret;
++
++	gpiod_set_value_cansleep(cam->reset, 1);
++	fsleep(1000);
++
++	for (i = 0; i < cam->position->num_supplies; i++) {
++		ret = regulator_enable(cam->supplies[i]);
++		if (ret) {
++			dev_err(dev, "failed to switch on %s: %d\n",
++				cam->position->supplies[i], ret);
++			goto supplies_off;
++		}
++		fsleep(1000);
++	}
++
++	ret = clk_prepare_enable(cam->clk);
++	if (ret) {
++		dev_err(dev, "failed to switch on the clock: %d\n", ret);
++		goto supplies_off;
++	}
++	fsleep(5000);
++
++	gpiod_set_value_cansleep(cam->reset, 0);
++	fsleep(cam->position->reset_delay_us);
++
++	return 0;
++
++supplies_off:
++	cam_supplies_off(cam, i);
++	return ret;
++}
++
++static int cam_power_off(struct device *dev)
++{
++	struct munch_cam *cam = to_munch_cam(dev_get_drvdata(dev));
++
++	gpiod_set_value_cansleep(cam->reset, 1);
++	fsleep(1000);
++	clk_disable_unprepare(cam->clk);
++	cam_supplies_off(cam, cam->position->num_supplies);
++
++	return 0;
++}
++
++static DEFINE_RUNTIME_DEV_PM_OPS(cam_pm_ops, cam_power_off, cam_power_on, NULL);
++
++/* --- controls ------------------------------------------------------------ */
++
++static u32 cam_exposure_max(struct munch_cam *cam, u32 vblank)
++{
++	return cam->timing[cam->cur_mode].height + vblank -
++	       cam->sensor->exposure_margin;
++}
++
++static int cam_set_ctrl(struct v4l2_ctrl *ctrl)
++{
++	struct munch_cam *cam = container_of(ctrl->handler, struct munch_cam,
++					     ctrls);
++	const struct cam_sensor *sensor = cam->sensor;
++	int ret;
++
++	if (ctrl->id == V4L2_CID_VBLANK) {
++		u32 max = cam_exposure_max(cam, ctrl->val);
++
++		ret = __v4l2_ctrl_modify_range(cam->exposure,
++					       cam->exposure->minimum, max, 1,
++					       max);
++		if (ret)
++			return ret;
++	}
++
++	/* written when the stream starts */
++	if (!pm_runtime_get_if_in_use(cam->dev))
++		return 0;
++
++	switch (ctrl->id) {
++	case V4L2_CID_EXPOSURE:
++		ret = sensor->set_exposure(cam, ctrl->val);
++		break;
++	case V4L2_CID_FOCUS_ABSOLUTE:
++		ret = vcm_set_position(cam, ctrl->val);
++		break;
++	case V4L2_CID_ANALOGUE_GAIN:
++		ret = sensor->set_gain(cam, ctrl->val);
++		break;
++	case V4L2_CID_VBLANK:
++		ret = sensor->set_vts(cam, cam->timing[cam->cur_mode].height +
++				      ctrl->val);
++		break;
++	default:
++		ret = -EINVAL;
++		break;
++	}
++
++	pm_runtime_put(cam->dev);
++	return ret;
++}
++
++static const struct v4l2_ctrl_ops cam_ctrl_ops = {
++	.s_ctrl = cam_set_ctrl,
++};
++
++static int cam_init_controls(struct munch_cam *cam)
++{
++	const struct cam_timing *t = &cam->timing[0];
++	struct v4l2_ctrl_handler *hdl = &cam->ctrls;
++	struct v4l2_fwnode_device_properties props;
++	struct v4l2_ctrl *ctrl;
++	u32 vblank = t->vts - t->height, hblank = t->hts - t->width, max;
++	int ret;
++
++	ret = v4l2_fwnode_device_parse(cam->dev, &props);
++	if (ret)
++		return ret;
++
++	v4l2_ctrl_handler_init(hdl, 9);
++
++	cam->link_freq = div_u64((u64)t->pixel_clock * BITS_PER_SAMPLE,
++				 2 * t->lanes);
++	/* C-PHY: 7 symbols carry 16 bits */
++	if (t->cphy)
++		cam->link_freq = div_u64((u64)t->pixel_clock * BITS_PER_SAMPLE * 7,
++					 2 * 16 * t->lanes);
++	ctrl = v4l2_ctrl_new_int_menu(hdl, NULL, V4L2_CID_LINK_FREQ, 0, 0,
++				      &cam->link_freq);
++	if (ctrl)
++		ctrl->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_PIXEL_RATE, t->pixel_clock,
++			  t->pixel_clock, 1, t->pixel_clock);
++
++	cam->hblank = v4l2_ctrl_new_std(hdl, NULL, V4L2_CID_HBLANK, hblank,
++					hblank, 1, hblank);
++	if (cam->hblank)
++		cam->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
++
++	/* before the vertical blanking, which changes its range */
++	max = cam_exposure_max(cam, vblank);
++	cam->exposure = v4l2_ctrl_new_std(hdl, &cam_ctrl_ops, V4L2_CID_EXPOSURE,
++					  8, max, 1, max);
++	cam->vblank = v4l2_ctrl_new_std(hdl, &cam_ctrl_ops, V4L2_CID_VBLANK,
++					vblank, cam->sensor->vts_max - t->height,
++					1, vblank);
++	v4l2_ctrl_new_std(hdl, &cam_ctrl_ops, V4L2_CID_ANALOGUE_GAIN, GAIN_ONE,
++			  cam->sensor->gain_max, 1, GAIN_ONE);
++
++	if (cam->vcm)
++		v4l2_ctrl_new_std(hdl, &cam_ctrl_ops, V4L2_CID_FOCUS_ABSOLUTE,
++				  0, VCM_STEPS, 1, VCM_DEFAULT);
++
++	v4l2_ctrl_new_fwnode_properties(hdl, NULL, &props);
++
++	if (hdl->error) {
++		ret = hdl->error;
++		v4l2_ctrl_handler_free(hdl);
++		return ret;
++	}
++
++	cam->sd.ctrl_handler = hdl;
++	return 0;
++}
++
++/* --- subdevice ----------------------------------------------------------- */
++
++static unsigned int cam_find_mode(struct munch_cam *cam, u32 width, u32 height)
++{
++	unsigned int i, best = 0;
++	u32 error, best_error = U32_MAX;
++
++	for (i = 0; i < cam->sensor->num_modes; i++) {
++		error = abs_diff(cam->timing[i].width, width) +
++			abs_diff(cam->timing[i].height, height);
++		if (error < best_error) {
++			best_error = error;
++			best = i;
++		}
++	}
++
++	return best;
++}
++
++static int cam_enum_mbus_code(struct v4l2_subdev *sd,
++			      struct v4l2_subdev_state *state,
++			      struct v4l2_subdev_mbus_code_enum *code)
++{
++	if (code->index)
++		return -EINVAL;
++
++	code->code = to_munch_cam(sd)->sensor->code;
++	return 0;
++}
++
++static int cam_enum_frame_size(struct v4l2_subdev *sd,
++			       struct v4l2_subdev_state *state,
++			       struct v4l2_subdev_frame_size_enum *fse)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++
++	if (fse->code != cam->sensor->code ||
++	    fse->index >= cam->sensor->num_modes)
++		return -EINVAL;
++
++	fse->min_width = fse->max_width = cam->timing[fse->index].width;
++	fse->min_height = fse->max_height = cam->timing[fse->index].height;
++	return 0;
++}
++
++static int cam_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *state,
++		       struct v4l2_subdev_format *fmt)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++	unsigned int i = cam_find_mode(cam, fmt->format.width,
++				       fmt->format.height);
++	const struct cam_timing *t = &cam->timing[i];
++	u32 vblank, hblank;
++	int ret;
++
++	if (fmt->which == V4L2_SUBDEV_FORMAT_ACTIVE &&
++	    v4l2_subdev_is_streaming(sd))
++		return -EBUSY;
++
++	fmt->format.width = t->width;
++	fmt->format.height = t->height;
++	fmt->format.code = cam->sensor->code;
++	fmt->format.field = V4L2_FIELD_NONE;
++	fmt->format.colorspace = V4L2_COLORSPACE_RAW;
++	fmt->format.ycbcr_enc = V4L2_YCBCR_ENC_601;
++	fmt->format.quantization = V4L2_QUANTIZATION_FULL_RANGE;
++	fmt->format.xfer_func = V4L2_XFER_FUNC_NONE;
++
++	*v4l2_subdev_state_get_format(state, 0) = fmt->format;
++	*v4l2_subdev_state_get_crop(state, 0) = cam->sensor->modes[i].crop;
++
++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
++		return 0;
++
++	cam->cur_mode = i;
++
++	hblank = t->hts - t->width;
++	ret = __v4l2_ctrl_modify_range(cam->hblank, hblank, hblank, 1, hblank);
++	if (ret)
++		return ret;
++
++	vblank = t->vts - t->height;
++	ret = __v4l2_ctrl_modify_range(cam->vblank, vblank,
++				       cam->sensor->vts_max - t->height, 1,
++				       vblank);
++	if (ret)
++		return ret;
++
++	return __v4l2_ctrl_s_ctrl(cam->vblank, vblank);
++}
++
++static int cam_get_selection(struct v4l2_subdev *sd,
++			     struct v4l2_subdev_state *state,
++			     struct v4l2_subdev_selection *sel)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++
++	switch (sel->target) {
++	case V4L2_SEL_TGT_CROP:
++		sel->r = *v4l2_subdev_state_get_crop(state, 0);
++		return 0;
++	case V4L2_SEL_TGT_CROP_DEFAULT:
++	case V4L2_SEL_TGT_CROP_BOUNDS:
++	case V4L2_SEL_TGT_NATIVE_SIZE:
++		sel->r.left = 0;
++		sel->r.top = 0;
++		sel->r.width = cam->sensor->array_width;
++		sel->r.height = cam->sensor->array_height;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static int cam_init_state(struct v4l2_subdev *sd,
++			  struct v4l2_subdev_state *state)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++	struct v4l2_subdev_format fmt = {
++		.which = V4L2_SUBDEV_FORMAT_TRY,
++		.format = {
++			.width = cam->timing[0].width,
++			.height = cam->timing[0].height,
++		},
++	};
++
++	return cam_set_fmt(sd, state, &fmt);
++}
++
++static int cam_enable_streams(struct v4l2_subdev *sd,
++			      struct v4l2_subdev_state *state, u32 pad,
++			      u64 streams_mask)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++	int ret;
++
++	ret = pm_runtime_resume_and_get(cam->dev);
++	if (ret)
++		return ret;
++
++	if (cam->vcm && vcm_start(cam))
++		dev_warn(cam->dev, "the focus motor does not answer\n");
++
++	ret = cam_write_table(cam, &cam->init) ?:
++	      cam_write_table(cam, &cam->timing[cam->cur_mode].regs) ?:
++	      cam_write_table(cam, &cam->tpg_off) ?:
++	      __v4l2_ctrl_handler_setup(&cam->ctrls) ?:
++	      cam_write_table(cam, &cam->on);
++	if (ret) {
++		dev_err(cam->dev, "failed to start the stream: %d\n", ret);
++		pm_runtime_put(cam->dev);
++	}
++
++	return ret;
++}
++
++static int cam_disable_streams(struct v4l2_subdev *sd,
++			       struct v4l2_subdev_state *state, u32 pad,
++			       u64 streams_mask)
++{
++	struct munch_cam *cam = to_munch_cam(sd);
++	int ret;
++
++	if (cam->vcm)
++		vcm_write(cam, VCM_REG_CONTROL, VCM_POWER_DOWN);
++
++	ret = cam_write_table(cam, &cam->off);
++	if (ret)
++		dev_err(cam->dev, "failed to stop the stream: %d\n", ret);
++
++	/* it loses its power now, that stops it too */
++	pm_runtime_put(cam->dev);
++	return 0;
++}
++
++static const struct v4l2_subdev_video_ops cam_video_ops = {
++	.s_stream = v4l2_subdev_s_stream_helper,
++};
++
++static const struct v4l2_subdev_pad_ops cam_pad_ops = {
++	.enum_mbus_code = cam_enum_mbus_code,
++	.enum_frame_size = cam_enum_frame_size,
++	.get_fmt = v4l2_subdev_get_fmt,
++	.set_fmt = cam_set_fmt,
++	.get_selection = cam_get_selection,
++	.enable_streams = cam_enable_streams,
++	.disable_streams = cam_disable_streams,
++};
++
++static const struct v4l2_subdev_ops cam_subdev_ops = {
++	.video = &cam_video_ops,
++	.pad = &cam_pad_ops,
++};
++
++static const struct v4l2_subdev_internal_ops cam_internal_ops = {
++	.init_state = cam_init_state,
++};
++
++static const struct media_entity_operations cam_entity_ops = {
++	.link_validate = v4l2_subdev_link_validate,
++};
++
++/* --- probe --------------------------------------------------------------- */
++
++/* Which of the possible sensors is it? Leaves its tables loaded. */
++static int cam_identify(struct munch_cam *cam)
++{
++	unsigned int i;
++	u32 id;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(cam->position->sensors); i++) {
++		cam->sensor = cam->position->sensors[i];
++		if (!cam->sensor)
++			break;
++
++		ret = request_firmware(&cam->fw, cam->sensor->table, cam->dev);
++		if (ret)
++			return dev_err_probe(cam->dev, ret, "no table %s\n",
++					     cam->sensor->table);
++
++		ret = cam_parse_tables(cam);
++		if (ret) {
++			release_firmware(cam->fw);
++			return dev_err_probe(cam->dev, ret, "bad table %s\n",
++					     cam->sensor->table);
++		}
++
++		ret = cam_read(cam, cam->id_address, cam->id_address_bytes,
++			       &id, cam->id_bytes);
++		if (!ret && id == cam->id) {
++			dev_info(cam->dev, "found %s\n", cam->sensor->name);
++			return 0;
++		}
++
++		if (ret)
++			dev_info(cam->dev, "not %s: no answer (%d)\n",
++				 cam->sensor->name, ret);
++		else
++			dev_info(cam->dev, "not %s: id %#x, not %#x\n",
++				 cam->sensor->name, id, cam->id);
++		release_firmware(cam->fw);
++	}
++
++	return -ENODEV;
++}
++
++static int cam_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct fwnode_handle *ep;
++	struct munch_cam *cam;
++	unsigned int i;
++	int ret;
++
++	cam = devm_kzalloc(dev, sizeof(*cam), GFP_KERNEL);
++	if (!cam)
++		return -ENOMEM;
++
++	cam->dev = dev;
++	cam->client = client;
++	cam->position = device_get_match_data(dev);
++	if (!cam->position)
++		return -ENODEV;
++
++	cam->clk = devm_clk_get(dev, NULL);
++	if (IS_ERR(cam->clk))
++		return dev_err_probe(dev, PTR_ERR(cam->clk), "no clock\n");
++
++	cam->reset = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
++	if (IS_ERR(cam->reset))
++		return dev_err_probe(dev, PTR_ERR(cam->reset), "no reset pin\n");
++
++	for (i = 0; i < cam->position->num_supplies; i++) {
++		cam->supplies[i] = devm_regulator_get(dev,
++						cam->position->supplies[i]);
++		if (IS_ERR(cam->supplies[i]))
++			return dev_err_probe(dev, PTR_ERR(cam->supplies[i]),
++					     "no supply %s\n",
++					     cam->position->supplies[i]);
++	}
++
++	v4l2_i2c_subdev_init(&cam->sd, client, &cam_subdev_ops);
++
++	ret = cam_power_on(dev);
++	if (ret)
++		return ret;
++
++	ret = cam_identify(cam);
++	if (ret)
++		goto power_off;
++
++	ep = fwnode_graph_get_next_endpoint(dev_fwnode(dev), NULL);
++	if (!ep) {
++		dev_info(dev, "not connected in the device tree\n");
++		ret = -ENODEV;
++		goto release_fw;
++	}
++	fwnode_handle_put(ep);
++
++	if (cam->position->has_vcm) {
++		cam->vcm = devm_i2c_new_dummy_device(dev, client->adapter,
++						     VCM_ADDRESS);
++		if (IS_ERR(cam->vcm)) {
++			ret = PTR_ERR(cam->vcm);
++			goto release_fw;
++		}
++
++		ret = i2c_smbus_read_byte_data(cam->vcm, VCM_REG_ID);
++		if (ret != VCM_ID) {
++			dev_warn(dev, "no focus motor (%d)\n", ret);
++			cam->vcm = NULL;
++		}
++	}
++
++	ret = cam_init_controls(cam);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to set up the controls\n");
++		goto release_fw;
++	}
++
++	cam->sd.internal_ops = &cam_internal_ops;
++	cam->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
++	cam->sd.entity.ops = &cam_entity_ops;
++	cam->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
++	cam->sd.state_lock = cam->ctrls.lock;
++	v4l2_i2c_subdev_set_name(&cam->sd, client, cam->sensor->name, NULL);
++
++	cam->pad.flags = MEDIA_PAD_FL_SOURCE;
++	ret = media_entity_pads_init(&cam->sd.entity, 1, &cam->pad);
++	if (ret)
++		goto free_ctrls;
++
++	ret = v4l2_subdev_init_finalize(&cam->sd);
++	if (ret)
++		goto entity_cleanup;
++
++	pm_runtime_set_active(dev);
++	pm_runtime_enable(dev);
++
++	ret = v4l2_async_register_subdev_sensor(&cam->sd);
++	if (ret) {
++		dev_err_probe(dev, ret, "failed to register\n");
++		goto pm_disable;
++	}
++
++	pm_runtime_idle(dev);
++	return 0;
++
++pm_disable:
++	pm_runtime_disable(dev);
++	pm_runtime_set_suspended(dev);
++	v4l2_subdev_cleanup(&cam->sd);
++entity_cleanup:
++	media_entity_cleanup(&cam->sd.entity);
++free_ctrls:
++	v4l2_ctrl_handler_free(&cam->ctrls);
++release_fw:
++	release_firmware(cam->fw);
++power_off:
++	cam_power_off(dev);
++	return ret;
++}
++
++static void cam_remove(struct i2c_client *client)
++{
++	struct munch_cam *cam = to_munch_cam(i2c_get_clientdata(client));
++
++	v4l2_async_unregister_subdev(&cam->sd);
++	v4l2_subdev_cleanup(&cam->sd);
++	media_entity_cleanup(&cam->sd.entity);
++	v4l2_ctrl_handler_free(&cam->ctrls);
++
++	pm_runtime_disable(cam->dev);
++	if (!pm_runtime_status_suspended(cam->dev))
++		cam_power_off(cam->dev);
++	pm_runtime_set_suspended(cam->dev);
++
++	release_firmware(cam->fw);
++}
++
++static const struct of_device_id cam_of_match[] = {
++	{ .compatible = "xiaomi,munch-front-camera", .data = &front_position },
++	{ .compatible = "xiaomi,munch-macro-camera", .data = &macro_position },
++	{ .compatible = "xiaomi,munch-main-camera", .data = &main_position },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cam_of_match);
++
++static struct i2c_driver cam_driver = {
++	.driver = {
++		.name = "munch-camera",
++		.of_match_table = cam_of_match,
++		.pm = pm_ptr(&cam_pm_ops),
++	},
++	.probe = cam_probe,
++	.remove = cam_remove,
++};
++module_i2c_driver(cam_driver);
++
++MODULE_DESCRIPTION("Camera sensors of the Xiaomi POCO F4");
++MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("xiaomi/munch/camera/imx596.tab");
++MODULE_FIRMWARE("xiaomi/munch/camera/imx582.tab");
++MODULE_FIRMWARE("xiaomi/munch/camera/ov64b40.tab");
++MODULE_FIRMWARE("xiaomi/munch/camera/gc02m1.tab");

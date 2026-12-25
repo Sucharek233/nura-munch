@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=30
+pkgrel=36
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -58,6 +58,10 @@ source="
 	0013-qrtr-ns-retry-announcing-services.patch
 	0014-media-iris-ignore-stale-output-buffers.patch
 	0015-media-iris-survive-a-firmware-crash.patch
+	0016-media-ov8856-clock-and-crops.patch
+	0017-media-munch-camera-sensors.patch
+	0018-media-camss-sm8250-c-phy.patch
+	0019-media-camss-set-the-camnoc-clock.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -96,8 +100,8 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-f8e919fef176bbc3fb977e689004a1c7a098e96d174c02798e322a0fb6cfcc4b0d7e470907addcd74977520de8edf83d4b6d1d158cbad8802993e41afc088057  config-postmarketos-qcom-sm8250-munch.aarch64
-a4685c64d26d7e165ee05fb22d03edf8199142cf50368a55ea0eb7d83d7f7446ffcbdf68da90646b201f99e4686a83953f3007341a1923a3e9cd2b31a2935bc6  sm8250-xiaomi-munch.dts
+ee1bd82ae4cdcbc066cc46c815e23901442d3b08ee62c3268ea38fd869aa58d693ac0c1501bb23c1b39d77b4b90374d5f8fb86cb4783edae4cc84e1adebe196f  config-postmarketos-qcom-sm8250-munch.aarch64
+b72c097a09ade236dc9bb3da96310969e5969e52d09f7b38e32314aff3ee83def6178d72fd9839a9dd19d3c0723932c6ee75440bb0bdea5929b5152dfc4e0682  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
@@ -113,4 +117,8 @@ cd8beee246b90fd60580586172d0864b822f3a88a84d4fec9977a441f16c8220efedf64f41524d7c
 7e1eaf3f8e2d80443900f121b84e2cad74aff6c44cb292266a32381d036e69387669fd9af69414d976f0c74241dde5805f06122622e1d423453439844c793158  0013-qrtr-ns-retry-announcing-services.patch
 f6e95887a500e212b995b28e29a8759886d51b4cc75fa50f496f2332cd1c2119a324b76618839672311964d20ade4fb5affdaea4cff01b9d490b947ef13b7e10  0014-media-iris-ignore-stale-output-buffers.patch
 f9148ee7bb15fe93e458c61c8bed9e3974b6ea857be6839c9750631ca3c54a2ecbf1584bc442e10e37456a423fc4c7d378d047d7025eba615c50e5ca58ae1014  0015-media-iris-survive-a-firmware-crash.patch
+0a1e73c2a402bfd67d371ff4e5a17af75323cdd368c876e7bd29c762dfc878b30e60b72d00ace9b841eefc14865242af98fa1de2ab10c6f4ad43a9bffa3067cb  0016-media-ov8856-clock-and-crops.patch
+d446fba3863a59cbcaaeabf4ad2ed3ad53545d3c30a1c7577c08788093656e7d97ebbd0c99ca8129eb29fc0c6335795f3614f486ce2743d53287f3feb7a01341  0017-media-munch-camera-sensors.patch
+6a2508dcf58c035e0bc4b4f129b323b6a3220b8a91b5364858f0fd2860e4baaa3d3a9fe1015ca57627e812111307f933d86c4c1e6e47d301874ef6b11e1af5a9  0018-media-camss-sm8250-c-phy.patch
+433942856e1346129e706fb864fecabaf4e1fe66747f1f0a02629025aa02f1985bbab84182e0317ee6d95e6a36d9c27fec871b0ff0c0cb7608b40989df0dd428  0019-media-camss-set-the-camnoc-clock.patch
 "

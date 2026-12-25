@@ -1,0 +1,18 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] media: qcom: camss: set the rate of the CAMNOC AXI clock
+
+The SM8250 lists rates for "camnoc_axi_src", but nothing ever set one: the name
+isn't among the clocks whose rate follows the pixel clock. It stayed at 19.2 MHz,
+where the camera's way to the memory takes about 614 MB/s. The bursts of a
+64 MP sensor (1028 MB/s) overflow that, and no frame completes.
+---
+--- a/drivers/media/platform/qcom/camss/camss-vfe.c
++++ b/drivers/media/platform/qcom/camss/camss-vfe.c
+@@ -919,6 +919,7 @@
+ 		!strcmp(clock->name, vfe_lite_name) ||
+ 		!strcmp(clock->name, "vfe_lite") ||
+ 		!strcmp(clock->name, "camnoc_axi") ||
++		!strcmp(clock->name, "camnoc_axi_src") ||
+ 		!strcmp(clock->name, "camnoc_rt_axi"));
+ }
+ 

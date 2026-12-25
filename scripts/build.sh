@@ -6,6 +6,9 @@
 set -euo pipefail
 . "$(dirname "$0")/env.sh"
 
+# a voltage between two regulator steps means a phone that does not boot
+[ "${1:-image}" = checksum ] || python3 "$REPO/scripts/check-regulators.py"
+
 case "${1:-image}" in
 kernel)
 	pmb -y build --force linux-postmarketos-qcom-sm8250-munch ;;

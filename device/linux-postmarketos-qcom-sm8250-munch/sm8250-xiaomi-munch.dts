@@ -140,6 +140,31 @@
 		regulator-max-microvolt = <3700000>;
 	};
 
+	/* main camera: analogue supply and, on the IMX582 module, a second one */
+	vreg_cam_main_2p9: cam-main-2p9-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_cam_main_2p9";
+		regulator-min-microvolt = <2900000>;
+		regulator-max-microvolt = <2900000>;
+		gpio = <&tlmm 13 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-0 = <&cam_main_2p9_default>;
+		pinctrl-names = "default";
+		vin-supply = <&vph_pwr>;
+	};
+
+	vreg_cam_main_1p8: cam-main-1p8-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "vreg_cam_main_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&tlmm 22 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-0 = <&cam_main_1p8_default>;
+		pinctrl-names = "default";
+		vin-supply = <&vph_pwr>;
+	};
+
 	/* S6c is really ebi.lvl but it's there for supply map completeness sake. */
 	vreg_s6c_0p88: smpc6-regulator {
 		compatible = "regulator-fixed";
@@ -358,6 +383,14 @@
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
+		/* only the macro camera's I/O here */
+		vreg_l7a_1p8: ldo7 {
+			regulator-name = "vreg_l7a_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
 		vreg_l9a_1p2: ldo9 {
 			regulator-name = "vreg_l9a_1p2";
 			regulator-min-microvolt = <1200000>;
@@ -479,8 +512,9 @@
 
 		vreg_l3c_1p2: ldo3 {
 			regulator-name = "vreg_l3c_1p2";
-			regulator-min-microvolt = <800000>;
-			regulator-max-microvolt = <1210000>;
+			/* only the ultra-wide camera; 1.21 V in stock, 8 mV steps */
+			regulator-min-microvolt = <1208000>;
+			regulator-max-microvolt = <1208000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 
@@ -534,6 +568,203 @@
 			regulator-min-microvolt = <3000000>;
 			regulator-max-microvolt = <3000000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+	};
+};
+
+&camcc {
+	status = "okay";
+};
+
+&camss {
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+
+	status = "okay";
+
+	/* the port number is the CSIPHY's */
+	ports {
+		port@0 {
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_macro_ep>;
+			};
+		};
+
+		port@1 {
+			csiphy1_ep: endpoint {
+				data-lanes = <0 1 2>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_CPHY>;
+				remote-endpoint = <&cam_main_ep>;
+			};
+		};
+
+		port@2 {
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_ultra_ep>;
+			};
+		};
+
+		port@4 {
+			csiphy4_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_front_ep>;
+			};
+		};
+	};
+};
+
+&cci0 {
+	status = "okay";
+};
+
+&cci0_i2c0 {
+	clock-frequency = <400000>;
+
+	/*
+	 * main: OV64B40 (Sunny module, C-PHY). Phones with the Ofilm module
+	 * have an IMX582 on 4 D-PHY lanes: the driver finds it, but the link
+	 * below is for the OV64B40.
+	 */
+	camera@10 {
+		compatible = "xiaomi,munch-main-camera";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 93 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&vreg_cam_main_2p9>;
+		avdd18-supply = <&vreg_cam_main_1p8>;
+		dvdd-supply = <&vreg_l2p>;
+		dovdd-supply = <&vreg_l6p>;
+		vaf-supply = <&vreg_l7p>;
+
+		pinctrl-0 = <&cam_main_default>;
+		pinctrl-names = "default";
+
+		orientation = <1>; /* back */
+		rotation = <270>;
+
+		port {
+			cam_main_ep: endpoint {
+				data-lanes = <1 2 3>;
+				remote-endpoint = <&csiphy1_ep>;
+			};
+		};
+	};
+};
+
+&cci0_i2c1 {
+	clock-frequency = <400000>;
+
+	/* macro: GC02M1 */
+	camera@37 {
+		compatible = "xiaomi,munch-macro-camera";
+		reg = <0x37>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 92 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&vreg_l4p>;
+		dovdd-supply = <&vreg_l7a_1p8>;
+
+		pinctrl-0 = <&cam_macro_default>;
+		pinctrl-names = "default";
+
+		orientation = <1>; /* back */
+		rotation = <270>;
+
+		port {
+			cam_macro_ep: endpoint {
+				data-lanes = <1>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
+&cci1 {
+	status = "okay";
+};
+
+&cci1_i2c0 {
+	clock-frequency = <400000>;
+
+	/* ultra-wide */
+	camera@36 {
+		compatible = "ovti,ov8856";
+		reg = <0x36>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		clock-names = "xvclk";
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&vreg_l3p>;
+		dovdd-supply = <&vreg_l6p>;
+		dvdd-supply = <&vreg_l3c_1p2>;
+
+		pinctrl-0 = <&cam_ultra_default>;
+		pinctrl-names = "default";
+
+		orientation = <1>; /* back */
+		rotation = <270>;
+
+		port {
+			cam_ultra_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64
+					<360000000 180000000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c1 {
+	clock-frequency = <400000>;
+
+	/* front: IMX596 */
+	camera@10 {
+		compatible = "xiaomi,munch-front-camera";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK3_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 109 GPIO_ACTIVE_LOW>;
+
+		avdd-supply = <&vreg_l5p>;
+		dovdd-supply = <&vreg_l6p>;
+		dvdd-supply = <&vreg_l1p>;
+
+		pinctrl-0 = <&cam_front_default>;
+		pinctrl-names = "default";
+
+		orientation = <0>; /* front */
+		rotation = <90>;
+
+		port {
+			cam_front_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&csiphy4_ep>;
+			};
 		};
 	};
 };
@@ -760,18 +991,18 @@
 
 		#thermal-sensor-cells = <0>;
 
-		/* LDO voltages: stock munch PM8008 (camera rails) */
+		/* camera rails: stock munch voltages, rounded to the 8 mV steps */
 		regulators {
 			vreg_l1p: ldo1 {
 				regulator-name = "vreg_l1p";
-				regulator-min-microvolt = <1100000>;
-				regulator-max-microvolt = <1100000>;
+				regulator-min-microvolt = <1104000>;
+				regulator-max-microvolt = <1104000>;
 			};
 
 			vreg_l2p: ldo2 {
 				regulator-name = "vreg_l2p";
-				regulator-min-microvolt = <1100000>;
-				regulator-max-microvolt = <1100000>;
+				regulator-min-microvolt = <1104000>;
+				regulator-max-microvolt = <1104000>;
 			};
 
 			vreg_l3p: ldo3 {
@@ -788,8 +1019,8 @@
 
 			vreg_l5p: ldo5 {
 				regulator-name = "vreg_l5p";
-				regulator-min-microvolt = <2900000>;
-				regulator-max-microvolt = <2900000>;
+				regulator-min-microvolt = <2904000>;
+				regulator-max-microvolt = <2904000>;
 			};
 
 			vreg_l6p: ldo6 {
@@ -1351,6 +1582,84 @@
 		pins = "gpio124";
 		function = "gpio";
 		bias-pull-down;
+	};
+
+	cam_front_default: cam-front-default-state {
+		mclk-pins {
+			pins = "gpio97";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		reset-pins {
+			pins = "gpio109";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	cam_macro_default: cam-macro-default-state {
+		mclk-pins {
+			pins = "gpio95";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		reset-pins {
+			pins = "gpio92";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	cam_main_default: cam-main-default-state {
+		mclk-pins {
+			pins = "gpio94";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		reset-pins {
+			pins = "gpio93";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	cam_main_1p8_default: cam-main-1p8-default-state {
+		pins = "gpio22";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_main_2p9_default: cam-main-2p9-default-state {
+		pins = "gpio13";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_ultra_default: cam-ultra-default-state {
+		mclk-pins {
+			pins = "gpio96";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		reset-pins {
+			pins = "gpio78";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
 	};
 
 	pm8008_int_default: pm8008-int-default-state {

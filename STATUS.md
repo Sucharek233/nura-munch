@@ -43,10 +43,10 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Earpiece | ✅ Works | |
 | Microphones | ✅ Works | Main and top, one at a time |
 | USB-C headphones (analog) | ❔ Untested | |
-| Main camera | ❌ Broken | Not started |
-| Ultra-wide camera | ❌ Broken | Not started |
-| Macro camera | ❌ Broken | Not started |
-| Front camera | ❌ Broken | Not started |
+| Main camera | 🟡 Partial | Picture works (16 MP mode), blurry: no autofocus yet. Only for phones with the OV64B40 module |
+| Ultra-wide camera | ✅ Works | 30 fps. Noisy, colours not calibrated |
+| Macro camera | ✅ Works | Only digital gain, colours not calibrated |
+| Front camera | ✅ Works | 5 MP mode, colours not calibrated |
 | Camera flash | ✅ Works | Flashlight, with brightness slider |
 | IR blaster | ✅ Works | The LED sends, not tried on a real device yet. Needs root for now |
 
