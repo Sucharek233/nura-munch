@@ -60,8 +60,8 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
   PulseAudio opens the PCM before it enables the device, and the driver takes the
   SoundWire channels and decimators at that moment: they have to stay on, or
   changing the microphone gives silence. Calls need a mono port, so
-  `munch-callaudio` reduces the stereo mic to the bottom one. Checked on r39 by
-  signal level, not yet in a real call.
+  `munch-callaudio` reduces the stereo mic to the bottom one. Confirmed on
+  r39, also in a real call.
 - **Earpiece:** GPIO 127 switch, UCM "Earpiece".
 
 ## M5: haptics
