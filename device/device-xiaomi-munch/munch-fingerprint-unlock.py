@@ -3,8 +3,8 @@
 
 phosh 0.59 only knows the PIN. While its lock screen is showing, this asks
 fprintd to check fingers and unlocks the session through logind on a match.
-The first unlock after a boot needs the PIN (it also opens the keyring), and
-so does the next one after MAX_WRONG fingers that didn't match.
+The PIN has to be entered once after a boot, on the login screen or the lock
+screen, and again after MAX_WRONG fingers that didn't match.
 """
 import logging
 import os
@@ -19,6 +19,8 @@ SAVER = ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
          "org.gnome.ScreenSaver")
 FPRINT = "net.reactivated.Fprint"
 DEVICE = FPRINT + ".Device"
+KEYRING = ("org.freedesktop.secrets",
+           "/org/freedesktop/secrets/collection/login")
 MAX_WRONG = 5
 MAX_ERRORS = 5
 RETRY_MS = 1000
@@ -72,6 +74,24 @@ class Unlocker:
                          "GetUser", GLib.Variant("(u)", (os.getuid(),)))[0]
         return self.get(LOGIN, user, LOGIN + ".User", "Display")[1]
 
+    def pin_entered(self):
+        if self.pin_seen.exists():
+            return True
+        # typing the PIN on the login screen opens the keyring, logging in
+        # automatically does not
+        try:
+            locked = self.session.call_sync(
+                *KEYRING, PROPS, "Get",
+                GLib.Variant("(ss)", ("org.freedesktop.Secret.Collection",
+                                      "Locked")),
+                None, Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        except GLib.Error as e:
+            log.info("cannot check the keyring: %s", e.message)
+            return False
+        if not locked:
+            self.pin_seen.touch()
+        return not locked
+
     def is_blank(self):
         try:
             return self.session.call_sync(
@@ -108,8 +128,9 @@ class Unlocker:
             self.retry()
 
     def update(self):
-        want = (self.locked and not self.blank and self.pin_seen.exists()
-                and self.wrong < MAX_WRONG and self.errors < MAX_ERRORS)
+        want = (self.locked and not self.blank
+                and self.wrong < MAX_WRONG and self.errors < MAX_ERRORS
+                and self.pin_entered())
         if want and not self.device and not self.timer:
             self.start()
         elif not want:
