@@ -4,7 +4,7 @@
 # Maintainer: Timo Teräs <timo.teras@iki.fi>
 pkgname=libfprint
 pkgver=1.94.100
-pkgrel=0
+pkgrel=1
 pkgdesc="Library for fingerprint readers"
 url="https://fprint.freedesktop.org/"
 arch="aarch64"
@@ -53,5 +53,5 @@ package() {
 sha512sums="
 c7a167b849fd3cd0ccc861d4c021568209eedab038bbbff160825af41efaf5db55d1c38da98419fa034333820b90152dc94a975825d5d646f3f1ef7f8d04e299  libfprint-v1.94.100.tar.gz
 5997cb0e3bfc0f625a0803d2d59fa55ce34baf7aee7c4fb3d82c74ea680d916a4e1294bbaf97a4567053672f1115d51f2a8b887927af063e2750e6a0e40d8d64  hack-generate-rules-instead-of-hwdb.patch
-84c9d46f3084c959abc9545fe04a37165cb8d7c275e7dd0b290795fa66c18153b7e482ccfaa4713c8bc4d59bd88753744120ebae12dfa3f8ec2f692bb023c057  0001-drivers-add-goodixqsee.patch
+f0f5d6dcd7f283aa09574df1a6139b85fce7539484f3e21b5b26ff07dd4c64931a3689cf151f945365629aa308b3f7c66e358dd5303dc6dd14cce54daa723b97  0001-drivers-add-goodixqsee.patch
 "

@@ -341,7 +341,7 @@ finishes a match are now in the order the vendor library uses.
 +                               const struct goodix_qsee_irq_result *match);
 --- a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c
 +++ b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.c
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,115 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +#include "goodix-qsee-sensor.h"
 +
@@ -358,6 +358,7 @@ finishes a match are now in the order the vendor library uses.
 +#define GF_IOC_MAGIC 'g'
 +#define GF_IOC_RESET _IO (GF_IOC_MAGIC, 2)
 +#define GF_IOC_ENABLE_IRQ _IO (GF_IOC_MAGIC, 3)
++#define GF_IOC_DISABLE_IRQ _IO (GF_IOC_MAGIC, 4)
 +#define GF_IOC_ENABLE_SPI_CLK _IOW (GF_IOC_MAGIC, 5, uint32_t)
 +#define GF_IOC_ENABLE_POWER _IO (GF_IOC_MAGIC, 7)
 +#define GF_NETLINK_PROTOCOL 25
@@ -420,6 +421,14 @@ finishes a match are now in the order the vendor library uses.
 +}
 +
 +int
++goodix_qsee_sensor_disable_irq (struct goodix_qsee_sensor *sensor)
++{
++  if (!sensor || sensor->device_fd < 0)
++    { errno = EINVAL; return -1; }
++  return ioctl (sensor->device_fd, GF_IOC_DISABLE_IRQ);
++}
++
++int
 +goodix_qsee_sensor_wait_irq (struct goodix_qsee_sensor *sensor, int timeout_ms)
 +{
 +  struct pollfd descriptor;
@@ -450,7 +459,7 @@ finishes a match are now in the order the vendor library uses.
 +}
 --- a/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h
 +++ b/libfprint/drivers/goodixqsee/goodix-qsee-sensor.h
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,13 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +#pragma once
 +
@@ -461,6 +470,7 @@ finishes a match are now in the order the vendor library uses.
 +
 +int goodix_qsee_sensor_open (struct goodix_qsee_sensor *sensor, const char *device_path);
 +int goodix_qsee_sensor_enable_irq (struct goodix_qsee_sensor *sensor);
++int goodix_qsee_sensor_disable_irq (struct goodix_qsee_sensor *sensor);
 +int goodix_qsee_sensor_wait_irq (struct goodix_qsee_sensor *sensor, int timeout_ms);
 +void goodix_qsee_sensor_close (struct goodix_qsee_sensor *sensor);
 --- a/libfprint/drivers/goodixqsee/goodix-qsee-token.c
@@ -721,7 +731,7 @@ finishes a match are now in the order the vendor library uses.
 +                       void *payload, size_t payload_size, uint32_t *status);
 --- a/libfprint/drivers/goodixqsee/goodix-qsee.c
 +++ b/libfprint/drivers/goodixqsee/goodix-qsee.c
-@@ -0,0 +1,640 @@
+@@ -0,0 +1,661 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +#define FP_COMPONENT "goodixqsee"
 +
@@ -1073,6 +1083,14 @@ finishes a match are now in the order the vendor library uses.
 +}
 +
 +static void
++tear_down (FpiDeviceGoodixQsee *self)
++{
++  self->ready = FALSE;
++  goodix_qsee_qsee_close (&self->qsee);
++  goodix_qsee_sensor_close (&self->sensor);
++}
++
++static void
 +worker_thread (GTask *task, gpointer object, gpointer task_data,
 +               GCancellable *cancellable)
 +{
@@ -1088,6 +1106,13 @@ finishes a match are now in the order the vendor library uses.
 +      if (!self->ta_name)
 +        self->ta_name = read_ta_name (FP_DEVICE (self), &error);
 +      if (!self->ta_name) break;
++      /* Still set up from the last time, see WORK_CLOSE */
++      if (self->ready)
++        {
++          if (set_group (self, GOODIX_QSEE_GROUP_DEFAULT, NULL))
++            { g_task_return_boolean (task, TRUE); return; }
++          tear_down (self);
++        }
 +      if (goodix_qsee_sensor_open (&self->sensor,
 +                                   fpi_device_get_udev_data (FP_DEVICE (self),
 +                                                            FPI_DEVICE_UDEV_SUBTYPE_MISC)))
@@ -1095,11 +1120,16 @@ finishes a match are now in the order the vendor library uses.
 +      if (goodix_qsee_qsee_open (&self->qsee, self->ta_name))
 +        { error = io_error ("opening Goodix TA"); break; }
 +      if (!bring_up (self, &error)) break;
++      self->ready = TRUE;
 +      g_task_return_boolean (task, TRUE);
 +      return;
 +    case WORK_CLOSE:
-+      goodix_qsee_qsee_close (&self->qsee);
-+      goodix_qsee_sensor_close (&self->sensor);
++      /* The application refuses to set the sensor up more than about ten
++       * times until it is loaded again, and the sensor forgets its settings
++       * without power. So keep both until the process exits, only without the
++       * interrupt, unless something went wrong. */
++      if (!self->ready || goodix_qsee_sensor_disable_irq (&self->sensor))
++        tear_down (self);
 +      g_task_return_boolean (task, TRUE);
 +      return;
 +    case WORK_LIST:
@@ -1159,10 +1189,10 @@ finishes a match are now in the order the vendor library uses.
 +      }
 +    }
 +  if (work->operation == WORK_OPEN)
-+    {
-+      goodix_qsee_qsee_close (&self->qsee);
-+      goodix_qsee_sensor_close (&self->sensor);
-+    }
++    tear_down (self);
++  else if (!g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED) &&
++           !g_error_matches (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT))
++    self->ready = FALSE;
 +  g_task_return_error (task, g_steal_pointer (&error));
 +}
 +
@@ -1334,6 +1364,7 @@ finishes a match are now in the order the vendor library uses.
 +fpi_device_goodixqsee_finalize (GObject *object)
 +{
 +  FpiDeviceGoodixQsee *self = FPI_DEVICE_GOODIXQSEE (object);
++  tear_down (self);
 +  g_clear_pointer (&self->ta_name, g_free);
 +  G_OBJECT_CLASS (fpi_device_goodixqsee_parent_class)->finalize (object);
 +}
@@ -1364,7 +1395,7 @@ finishes a match are now in the order the vendor library uses.
 +}
 --- a/libfprint/drivers/goodixqsee/goodix-qsee.h
 +++ b/libfprint/drivers/goodixqsee/goodix-qsee.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +#pragma once
 +
@@ -1382,6 +1413,7 @@ finishes a match are now in the order the vendor library uses.
 +  FpDevice parent;
 +  struct goodix_qsee_sensor sensor;
 +  struct goodix_qsee_qsee qsee;
++  gboolean ready; /* set up, also while closed */
 +  gchar *ta_name;
 +  guint profile;
 +  const struct goodix_qsee_layout *layout;

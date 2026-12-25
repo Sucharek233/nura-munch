@@ -381,6 +381,7 @@ Notes:
 | Our unit | Goodix, module by Ofilm, 160 x 36 pixels, 25 samples per finger | tested |
 | Messages | `gfmun` has the commands of `gfenu` but another layout: header 96 instead of 100 bytes, the block at the end of the IRQ message at 0x4fcc0 instead of 0x4fce4. The table is in `goodix-qsee-proto.c` (libfprint patch) | libgf_hal.so of the same ROM |
 | Enrolling | `gfmun` accepts a token with only the challenge filled in, no signature by Android's gatekeeper needed | tested |
+| Setup limit | `gfmun` lets the sensor be set up about 10 times per load, then INIT_FINISHED returns 1001 until it is loaded again. EXIT (1002) does not help. The libfprint driver therefore keeps the sensor set up between uses, and every start of fprintd loads the app again (35 loads in a row were fine) | tested |
 | Files | The app writes calibration and encrypted templates through `qsee-supplicant` to `/var/lib/qsee-supplicant`; Android's own files stay untouched | tested |
 | Beware | Never enable the sensor's SPI controller in Linux: it belongs to TrustZone, and touching it hangs the SoC (reported for the POCO F1) | https://github.com/yarons/beryllium_fpc |
 
