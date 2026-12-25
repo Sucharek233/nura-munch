@@ -46,6 +46,30 @@ one comes from: [docs/HARDWARE.md](docs/HARDWARE.md).
   no VoLTE yet. The loudspeaker is kept 5 dB quieter in calls than in media.
 - **Calls and SMS wake a sleeping phone.**
 
+## Credits
+
+**Fingerprint sensor.** This is mostly the work of Dawid Wrobel (wrobelda), who
+got the same kind of sensor going on the Xiaomi Pad 5 Pro 5G. We adapted it to
+the F4's sensor application, which lays out its messages differently.
+
+- [goodix-fp-spi-linux](https://github.com/wrobelda/goodix-fp-spi-linux):
+  overview, documentation and the udev rule
+- [linux](https://github.com/wrobelda/linux), branches `goodix-fp-spi` and
+  `qcom-qseecom-tee`: the two kernel drivers (patches 0021 and 0022)
+- [qsee-supplicant](https://github.com/wrobelda/qsee-supplicant): the service
+  that stores files for the secure world
+- the `goodixqsee` driver for [libfprint](https://gitlab.freedesktop.org/libfprint/libfprint)
+- [beryllium_fpc](https://github.com/yarons/beryllium_fpc): the warning not to
+  touch the sensor's SPI controller from Linux
+- Alpine Linux: the libfprint package ours is based on
+- GNOME [GDM](https://gitlab.gnome.org/GNOME/gdm): the settings schema that
+  makes GNOME Settings show its fingerprint page
+- Xiaomi's stock ROM `munch_global_images_OS1.0.12.0.ULMMIXM_14.0`: the sensor
+  application `gfmun`, and its message layout, worked out from `libgf_hal.so`
+
+Sources for the other hardware are listed in [docs/HARDWARE.md](docs/HARDWARE.md)
+and in the headers of the patches.
+
 ## Building
 
 See [docs/BUILDING.md](docs/BUILDING.md).
