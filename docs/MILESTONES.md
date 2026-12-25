@@ -213,12 +213,14 @@ Fine tuning, for later:
 
 - Noise: the software picks full gain (16x), and in the ultra-wide's 1632x1224
   mode only half of the possible exposure time (1250 of 2476 lines).
-- Exposure starts dark and takes a while to settle.
 - Colours and black level per sensor (tuning files), libcamera sensor helpers.
 - Bitrate of recorded videos.
 - Analogue gain of the macro camera, its steps aren't documented.
-- Autofocus: the main camera has a fixed default position for now, and it is out
-  of focus there. The motor (DW9800V) takes positions through `focus_absolute`.
+- Autofocus: done in our `libcamera` package (patch 0003): it measures the
+  sharpness, scans the lens (`focus_absolute`, DW9800V) and scans again when the
+  scene changes. Missing: tap to focus, manual focus.
+- Slow dark start: libcamera didn't know the sensors and used a slow fallback
+  for the exposure. Patch 0004 adds them.
 - Phones with the Ofilm module (IMX582, D-PHY) need another link in the dts.
 
 ## M9: suspend, thermal, soak test

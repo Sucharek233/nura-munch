@@ -33,6 +33,9 @@ dest="$PMAPORTS/device/testing"
 mkdir -p "$dest"
 for p in $PACKAGES; do
 	rm -rf "${dest:?}/$p"
+	# a package may exist only once: ours replaces the one from pmaports
+	find "$PMAPORTS" -mindepth 2 -maxdepth 3 -type d -name "$p" \
+		-not -path '*/.git/*' -exec rm -rf {} +
 	if [ "${COPY:-0}" = 1 ]; then
 		cp -a "$REPO/device/$p" "$dest/"
 	else
