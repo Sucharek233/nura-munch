@@ -70,7 +70,16 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
 - Gyroscope: works, about 26 values per second. iio-sensor-proxy has no interface
   for it, nor for raw accelerometer values. `munch-sensors` shows them, also as
   CSV or JSON. Only checked lying still so far.
-- Proximity: the SSC exposes no proximity sensor (the TCS3701 doesn't come up).
+- Proximity: the SSC exposes no proximity sensor. Android uses ultrasound from
+  Elliptic Labs instead: a tone from the earpiece, its echo through a microphone,
+  evaluated on the ADSP. It only knows near (0) and far (5 cm). Not ported yet.
+  - Our `adsp.mbn` has the module, and also Xiaomi's own one ("MIUS", module
+    0x1000A211, answers with opcode 0x0FF10208, 0 near / 1 far). Protocol:
+    `techpack/audio/dsp/{elliptic,mius}` in Xiaomi's sm8250 kernels (GPL).
+  - Settings in stock (munch_global_images_OS1.0.12.0.ULMMIXM_14.0, vendor
+    `etc/mixer_paths_overlay_static.xml`): microphone ADC3 through
+    TX_CODEC_DMA_TX_4, mono, 96 kHz; tone on TERTIARY_MI2S_RX with the amplifiers'
+    "handset" profile; mode 1095 for the earpiece, 1098 for the speaker.
 
 ## M7: modem, calls, GPS
 

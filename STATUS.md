@@ -82,7 +82,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Gyroscope | ✅ Works | Live values with `munch-sensors`, apps can't use it yet |
 | Magnetometer | ✅ Works | Compass |
 | Ambient light | ✅ Works | |
-| Proximity | ❌ Broken | The sensor doesn't show up, so the screen stays on in calls |
+| Proximity | ❌ Broken | No real sensor: Android measures with ultrasound through the earpiece, not ported yet. The screen stays on in calls |
 | Haptics | ✅ Works | |
 | Fingerprint | ❌ Broken | Not started |
 
