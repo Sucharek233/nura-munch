@@ -214,12 +214,19 @@ Fine tuning, for later:
 - Noise: in dim rooms exposure (33 ms) and gain (16x) are both at their limits,
   more light needs fewer frames per second. The ultra-wide's 1632x1224 mode had
   the wrong link frequency and only half the exposure time, fixed in patch 0016.
+  That made no visible difference to the noise in the camera app.
 - Colours and black level per sensor (tuning files).
 - Bitrate of recorded videos.
 - Analogue gain of the macro camera, its steps aren't documented.
 - Autofocus: done in our `libcamera` package (patch 0003): it measures the
   sharpness, scans the lens (`focus_absolute`, DW9800V) and scans again when the
-  scene changes. Missing: tap to focus, manual focus.
+  scene changes. It works most of the time but is slow: one measurement every 4
+  frames, up to 18 per scan. Missing: tap to focus, manual focus.
+- The ultra-wide failed to start once in about 25 tries (I2C timeout on the first
+  register write).
+- After using `cam` or `media-ctl` directly, run `media-ctl -d /dev/media0 -r` and
+  restart WirePlumber. It doesn't notice changed links, and the camera app then
+  says "Could not play camera stream".
 - Slow dark start: libcamera didn't know the sensors and used a slow fallback
   for the exposure. Patch 0004 adds them.
 - Phones with the Ofilm module (IMX582, D-PHY) need another link in the dts.

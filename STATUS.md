@@ -43,7 +43,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Earpiece | ✅ Works | |
 | Microphones | ✅ Works | Main and top, one at a time |
 | USB-C headphones (analog) | ❔ Untested | |
-| Main camera | ✅ Works | 16 MP mode, 30 fps, autofocus (no tap to focus). Only tested with the OV64B40 module |
+| Main camera | ✅ Works | 16 MP mode, 30 fps, photos and videos. Autofocus works most of the time but is slow, no tap to focus. Only tested with the OV64B40 module |
 | Ultra-wide camera | ✅ Works | 30 fps. Noisy, colours not calibrated |
 | Macro camera | ✅ Works | Only digital gain, colours not calibrated |
 | Front camera | ✅ Works | 5 MP mode, colours not calibrated |
