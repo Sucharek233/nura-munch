@@ -376,7 +376,9 @@ Notes:
 | Nodes | Two dual-source nodes, both `status = "ok"`:<br>`fingerprint_goodix` (`goodix,fingerprint`): vdd **l13a 3.0 V**<br>`fingerprint_fpc` (`fpc,fpc1020`): vdd **l5c 1.8 V** | DTS:39139-39157 |
 | GPIOs | Both: reset GPIO 24 (`msm_gpio_reset`, low = reset), IRQ GPIO 23 (`msm_gpio_irq`, pull-down) | DTS:39140-39157, 18151, 18183 |
 | Data path | SPI is TrustZone-owned (no Linux SPI node) | – |
-| Linux | Nothing useful to add beyond keeping the GPIOs and rails untouched | – |
+| Secure apps | `gfmun` (Goodix, 32-bit) and `fpcmun` (FPC1511, 64-bit) on the modem partition, chosen by Android at runtime (`persist.vendor.sys.fp.vendor`) | stock munch_global_images_OS1.0.12.0.ULMMIXM_14.0, NON-HLOS.bin |
+| Linux | Goodix works on the Xiaomi Pad 5 Pro 5G (same SoC, app `gfenu`, same IRQ GPIO) with out-of-tree drivers: https://github.com/wrobelda/goodix-fp-spi-linux (sensor driver, QSEECOM TEE driver, qsee-supplicant, libfprint branch). No equivalent known for FPC | – |
+| Beware | Never enable the sensor's SPI controller in Linux: it belongs to TrustZone, and touching it hangs the SoC (reported for the POCO F1) | https://github.com/yarons/beryllium_fpc |
 
 ---
 
