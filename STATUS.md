@@ -38,7 +38,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Feature | Status | Notes |
 |---|---|---|
 | 3D acceleration | ✅ Works | |
-| Video decoding (hardware) | ❌ Broken | Turned off, firmware not packaged yet |
+| Video decoding (hardware) | ✅ Works | H.264, HEVC and VP9, tested with 1080p clips. The chip has no AV1. The encoder shows up, untested |
 | Speakers | ✅ Works | Stereo. Crackle at 90-100% volume, no speaker protection |
 | Earpiece | ✅ Works | |
 | Microphones | ✅ Works | Main and top, one at a time |
@@ -48,7 +48,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Macro camera | ❌ Broken | Not started |
 | Front camera | ❌ Broken | Not started |
 | Camera flash | ✅ Works | Flashlight, with brightness slider |
-| IR blaster | ❌ Broken | Described in the device tree, driver not enabled |
+| IR blaster | ✅ Works | The LED sends, not tried on a real device yet. Needs root for now |
 
 ### Connectivity
 

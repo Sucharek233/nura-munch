@@ -809,8 +809,6 @@
 
 		spi-max-frequency = <19200000>;
 		power-supply = <&vph_pwr>;
-		duty-cycle = /bits/ 8 <60>;
-		led-active-low;
 	};
 };
 
@@ -1422,7 +1420,6 @@
 };
 
 &venus {
-	/* no venus firmware in the munch dump yet */
 	firmware-name = "qcom/sm8250/xiaomi/munch/venus.mbn";
-	status = "disabled";
+	status = "okay";
 };

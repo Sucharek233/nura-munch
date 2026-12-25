@@ -33,7 +33,7 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
 - removed alioth cameras and CS35L41 amps (they touched munch's
   fingerprint rail and the TFA9874 reset line)
 - FSA4480 moved to i2c11; AW86927 haptics added on i2c15
-- munch's own firmware (zap, ADSP, SLPI); CDSP/Venus off (no firmware yet)
+- munch's own firmware (zap, ADSP, SLPI); CDSP off
 
 ## M2: display and touch
 
@@ -143,6 +143,19 @@ ringing stopped when the caller hung up. Open:
 - the 2 ms polling still runs while the phone is awake and may not be needed now
 - mobile data doesn't wake the phone: ModemManager and NetworkManager disconnect
   it before sleep
+
+## Small things: infrared, video, NFC
+
+- **Infrared** (kernel r29): `ir-spi`, `/dev/lirc0`. The device tree had
+  `led-active-low` from an alioth reference; stock munch doesn't, and it would
+  light the LED in the gaps.
+- **Video decoding** (kernel r29): the `iris` driver instead of `venus`, with
+  munch's signed `venus` firmware from the stock ROM
+  `munch_global_images_OS1.0.12.0.ULMMIXM_14.0`. H.264, HEVC and VP9 give exactly
+  the same pictures as software decoding. 150 frames of 1080p H.264 to the GPU:
+  0.4 to 0.5 s of CPU time, 2.6 s in software. Reading the pictures with the CPU
+  is slow (uncached memory), so players have to pass them on to the GPU.
+- **NFC**: the kernel driver finds tags. No service installed yet (`neard`).
 
 ## M8: cameras
 

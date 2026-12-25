@@ -1,15 +1,16 @@
 # Firmware for the Xiaomi POCO F4 (munch), from its stock firmware.
 # Files and provenance: https://github.com/Sucharek233/nura-munch-firmware
+# Stock ROM: munch_global_images_OS1.0.12.0.ULMMIXM_14.0
 pkgname=firmware-xiaomi-munch
 pkgver=1
-pkgrel=1
+pkgrel=2
 pkgdesc="Firmware for Xiaomi POCO F4"
 url="https://github.com/Sucharek233/nura-munch-firmware"
 arch="aarch64"
 license="proprietary"
 options="!strip !check !archcheck !tracedeps textrels pmb:cross-native"
 
-_commit="e4ec1c42647ed726d68b3e35ad1972f02421042c"
+_commit="ad13563af2cc9921ae8ba5f2d257b21ad79ab770"
 source="
 	$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
 	30-initramfs-firmware.files
@@ -32,6 +33,6 @@ package() {
 }
 
 sha512sums="
-608df71d4004f14de02d43e95ead820e0fe13965bbd98f16a4894eaca1aa892ae40446a89b89bd767508990e8b0ff6d01cef6eb84125f3c8dcaadd5c332cc9a4  firmware-xiaomi-munch-e4ec1c42647ed726d68b3e35ad1972f02421042c.tar.gz
+94be6ffe25b15c7781575030f3357113f8801231f0c7054cd549b0f787f8d1148175f80a71285a13c2891231e0567fb61f65ff046a7900ed76759d4d33ccd654  firmware-xiaomi-munch-ad13563af2cc9921ae8ba5f2d257b21ad79ab770.tar.gz
 44716e36ee77e0f0696ec3d91faf25249f20e0cb4b3533a74a90b0ce09afa74071ca6dd791d23c4477295e43d4cd802e6e14e29fdc19bef5c71f9e816f3a329d  30-initramfs-firmware.files
 "
