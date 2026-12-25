@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=29
+pkgrel=30
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -56,6 +56,8 @@ source="
 	0011-mhi-sdx55-stays-active-in-suspend.patch
 	0012-mhi-sdx55-votes-for-the-link.patch
 	0013-qrtr-ns-retry-announcing-services.patch
+	0014-media-iris-ignore-stale-output-buffers.patch
+	0015-media-iris-survive-a-firmware-crash.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -94,8 +96,8 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-a715742ce5225be3f4a28f63a80aadbeb74f6285283011683c3091ffc9170f4c7566fa145be8fa8ee6c74d73a834750a0fab3c74f211c2116f040e0b4b7c34d3  config-postmarketos-qcom-sm8250-munch.aarch64
-114b680d0410d18b5f8bfb0d2788f1b1d13692e91e1ca6316d332f30077ddc249170791cfa15e92947a1eca63d5e64f815621c83885d13ccbe128a15eff391e5  sm8250-xiaomi-munch.dts
+f8e919fef176bbc3fb977e689004a1c7a098e96d174c02798e322a0fb6cfcc4b0d7e470907addcd74977520de8edf83d4b6d1d158cbad8802993e41afc088057  config-postmarketos-qcom-sm8250-munch.aarch64
+a4685c64d26d7e165ee05fb22d03edf8199142cf50368a55ea0eb7d83d7f7446ffcbdf68da90646b201f99e4686a83953f3007341a1923a3e9cd2b31a2935bc6  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
 f79be3ff517e8bd24ae23822cb4685c6675910300170e82c8f597b149abb2253fdf51972936c734e52ab8e94a8e3f0691cad67bd1d02b6096e707e133490e9ff  0003-qcom-smbx-follow-tcpm-input-current-limit.patch
@@ -109,4 +111,6 @@ b21a3a1b7d0baf8a2991aaa86829265dfee02aadfa6601fe8233f8258d2cdbfa6dd4081232ac921f
 547b60fefbad99ff32b95c6325139c9895f3836a9d697713d8c5b76db71172269d19caba1a16da02e54d091dda059eff9d99d0c696eb531b4423addc1ac1009a  0011-mhi-sdx55-stays-active-in-suspend.patch
 cd8beee246b90fd60580586172d0864b822f3a88a84d4fec9977a441f16c8220efedf64f41524d7cd83c4083d2f17f6051b4aa5ee3a0888e8f8f9e5fb884924c  0012-mhi-sdx55-votes-for-the-link.patch
 7e1eaf3f8e2d80443900f121b84e2cad74aff6c44cb292266a32381d036e69387669fd9af69414d976f0c74241dde5805f06122622e1d423453439844c793158  0013-qrtr-ns-retry-announcing-services.patch
+f6e95887a500e212b995b28e29a8759886d51b4cc75fa50f496f2332cd1c2119a324b76618839672311964d20ade4fb5affdaea4cff01b9d490b947ef13b7e10  0014-media-iris-ignore-stale-output-buffers.patch
+f9148ee7bb15fe93e458c61c8bed9e3974b6ea857be6839c9750631ca3c54a2ecbf1584bc442e10e37456a423fc4c7d378d047d7025eba615c50e5ca58ae1014  0015-media-iris-survive-a-firmware-crash.patch
 "

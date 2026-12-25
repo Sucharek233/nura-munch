@@ -1,0 +1,37 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] media: iris: don't fail the session for stale output buffers
+
+After seeking in a VP9 video, and now and then in HEVC, the firmware returns
+an output buffer that isn't queued any more. The driver put the session into
+the error state, and playback stopped with "Failed to process frame".
+---
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -469,8 +469,26 @@
+ 				break;
+ 		}
+ 	}
+-	if (!found)
++	if (!found) {
++		/*
++		 * Around a flush the firmware can return a buffer it has given
++		 * back before. An empty one has nothing for us, and is no
++		 * reason to give up on the session.
++		 */
++		if (inst->domain == DECODER &&
++		    (!filled_len || inst->flush_responses_pending)) {
++			dev_dbg(core->dev,
++				"stale output buffer: stream %u tag %u offset %u filled %u flags %#x flushes %u\n",
++				uncom_pkt->stream_id, output_tag, offset, filled_len,
++				hfi_flags, inst->flush_responses_pending);
++			return;
++		}
++		dev_err(core->dev,
++			"unknown output buffer: tag %u offset %u filled %u flags %#x flushes %u\n",
++			output_tag, offset, filled_len, hfi_flags,
++			inst->flush_responses_pending);
+ 		goto error;
++	}
+ 
+ 	buf->data_offset = offset;
+ 	buf->data_size = filled_len;

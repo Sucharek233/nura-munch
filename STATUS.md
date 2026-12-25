@@ -38,7 +38,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Feature | Status | Notes |
 |---|---|---|
 | 3D acceleration | ✅ Works | |
-| Video decoding (hardware) | ✅ Works | H.264, HEVC and VP9, tested with 1080p clips. The chip has no AV1. The encoder shows up, untested |
+| Video decoding (hardware) | ⛔ Off | Plays H.264 and HEVC, but skipping can freeze the whole phone, so it is off by default. Videos play on the CPU. Cause unknown, see [milestones](docs/MILESTONES.md) |
 | Speakers | ✅ Works | Stereo. Crackle at 90-100% volume, no speaker protection |
 | Earpiece | ✅ Works | |
 | Microphones | ✅ Works | Main and top, one at a time |

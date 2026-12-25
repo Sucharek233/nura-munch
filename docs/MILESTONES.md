@@ -157,6 +157,37 @@ ringing stopped when the caller hung up. Open:
   is slow (uncached memory), so players have to pass them on to the GPU.
 - **NFC**: the kernel driver finds tags. No service installed yet (`neard`).
 
+### Parked: hardware video decoding freezes the phone
+
+Off by default since device package r16 (`munch-no-iris.conf`). Playing works,
+skipping quickly through a video hangs the phone sooner or later.
+
+What is known:
+
+- One CPU core hangs for good and doesn't react to anything. The rest starves.
+- In the recorded freeze (kernel r30, HEVC) that core was not running the video
+  driver. Its last traced step was a CPU clock change. That is only the last
+  *traced* step, not necessarily the place where it hung.
+- The driver saw `sys error ... data1:11` from the video firmware 5 to 6 ms
+  *after* that core's last step. So the recovery from that error is not the
+  cause. Both may come from the same problem, for example on the bus or in
+  memory. What code 0x11 means is not confirmed.
+- One earlier freeze (r29 with the r30 driver) showed no firmware error in the
+  trace that reached the PC.
+- VP9 also fails on a single skip: the firmware returns old, empty buffers.
+  Patch 0014 is meant to fix that, not verified. Patch 0015 closes holes in the
+  recovery from a firmware crash, found by reading the code. It did not stop
+  the freeze.
+- VLC never uses this decoder, it only knows VA-API and VDPAU.
+
+To resume: the kernel keeps its log over a forced reboot (`ramoops`, collected
+in `/var/lib/systemd/pstore`) and has lockup detectors. Set
+`kernel.hardlockup_panic=1`, `kernel.panic=0` and
+`kernel.ftrace_dump_on_oops=1`, trace the functions of interest, load
+`qcom_iris` and skip through a video. Boot this kernel again right after the
+forced reboot, Android might overwrite the log. Not tried yet: fixed high clock
+and bandwidth votes for the video chip, and CPU frequency scaling switched off.
+
 ## M8: cameras
 
 - Not started. Wide and front first.

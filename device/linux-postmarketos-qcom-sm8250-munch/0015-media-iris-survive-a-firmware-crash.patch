@@ -1,0 +1,287 @@
+From: nura-munch <noreply@localhost>
+Subject: [PATCH] media: iris: survive a firmware crash
+
+The way back from a firmware crash ("sys error") had several holes. Found by
+reading the code; this does not fix the hang when skipping through videos:
+
+- the threaded interrupt handler could read registers after the power was cut
+- the hardware was started again without runtime PM knowing, so the next
+  command powered it up and booted it a second time
+- opening the device in between marked it as shut down when it wasn't, and the
+  firmware was loaded over the running one
+- an instance could be freed while the interrupt handler used it (this one is
+  fixed the same way in mainline)
+- a failed resume dropped a runtime PM reference it didn't have
+---
+--- a/drivers/media/platform/qcom/iris/iris_core.c
++++ b/drivers/media/platform/qcom/iris/iris_core.c
+@@ -20,7 +20,7 @@
+ 	if (core->state != IRIS_CORE_DEINIT) {
+ 		iris_fw_unload(core);
+ 
+-		if (!ret)
++		if (core->hw_on)
+ 			iris_vpu_power_off(core);
+ 
+ 		iris_hfi_queues_deinit(core);
+@@ -58,8 +58,10 @@
+ 		ret = 0;
+ 		goto exit;
+ 	} else if (core->state == IRIS_CORE_ERROR) {
+-		ret = -EINVAL;
+-		goto error;
++		/* still powered with the old firmware, has to be shut down first */
++		schedule_delayed_work(&core->sys_error_handler, 0);
++		ret = -EAGAIN;
++		goto exit;
+ 	}
+ 
+ 	core->state = IRIS_CORE_INIT;
+--- a/drivers/media/platform/qcom/iris/iris_core.h
++++ b/drivers/media/platform/qcom/iris/iris_core.h
+@@ -73,6 +73,7 @@
+  * @hfi_sys_ops: iris HFI system ops
+  * @core_init_done: structure of signal completion for system response
+  * @intr_status: interrupt status
++ * @hw_on: the registers can be accessed, changes under @lock
+  * @sys_error_handler: a delayed work for handling system fatal error
+  * @instances: a list_head of all instances
+  * @inst_fw_caps_dec: an array of supported instance capabilities by decoder
+@@ -118,6 +119,7 @@
+ 	const struct iris_hfi_sys_ops		*hfi_sys_ops;
+ 	struct completion			core_init_done;
+ 	u32					intr_status;
++	bool					hw_on;
+ 	struct delayed_work			sys_error_handler;
+ 	struct list_head			instances;
+ 	/* encoder and decoder have overlapping caps, so two different arrays are required */
+--- a/drivers/media/platform/qcom/iris/iris_hfi_common.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_common.c
+@@ -105,6 +105,12 @@
+ 		return IRQ_NONE;
+ 
+ 	mutex_lock(&core->lock);
++	/* powered off since the interrupt came: the registers would hang the CPU */
++	if (!core->hw_on) {
++		mutex_unlock(&core->lock);
++		enable_irq(irq);
++		return IRQ_HANDLED;
++	}
+ 	pm_runtime_mark_last_busy(core->dev);
+ 	iris_vpu_clear_interrupt(core);
+ 	mutex_unlock(&core->lock);
+@@ -121,6 +127,9 @@
+ {
+ 	int ret;
+ 
++	if (!core->hw_on)
++		return 0;
++
+ 	ret = iris_vpu_prepare_pc(core);
+ 	if (ret) {
+ 		pm_runtime_mark_last_busy(core->dev);
+@@ -147,6 +156,9 @@
+ 	const struct iris_hfi_sys_ops *ops = core->hfi_sys_ops;
+ 	int ret;
+ 
++	if (core->hw_on)
++		return 0;
++
+ 	ret = iris_vpu_power_on(core);
+ 	if (ret)
+ 		goto error;
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_response.c
+@@ -650,6 +650,7 @@
+ 			mutex_lock(&inst->lock);
+ 			iris_hfi_gen1_session_event_notify(inst, hdr);
+ 			mutex_unlock(&inst->lock);
++			iris_inst_put(inst);
+ 		} else {
+ 			iris_hfi_gen1_sys_event_notify(core, hdr);
+ 		}
+@@ -685,6 +686,7 @@
+ 			}
+ 		}
+ 		mutex_unlock(&inst->lock);
++		iris_inst_put(inst);
+ 
+ 		break;
+ 	}
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen2_response.c
+@@ -969,6 +969,7 @@
+ 		iris_hfi_gen2_handle_dequeue_buffers(inst);
+ 
+ 	mutex_unlock(&inst->lock);
++	iris_inst_put(inst);
+ 
+ 	return ret;
+ }
+--- a/drivers/media/platform/qcom/iris/iris_hfi_queue.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_queue.c
+@@ -132,7 +132,7 @@
+ 
+ 	ret = pm_runtime_resume_and_get(core->dev);
+ 	if (ret < 0)
+-		goto exit;
++		return ret;
+ 
+ 	mutex_lock(&core->lock);
+ 	ret = iris_hfi_queue_cmd_write_locked(core, pkt, pkt_size);
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -6,6 +6,8 @@
+ #ifndef __IRIS_INSTANCE_H__
+ #define __IRIS_INSTANCE_H__
+ 
++#include <linux/kref.h>
++
+ #include <media/v4l2-ctrls.h>
+ 
+ #include "iris_buffer.h"
+@@ -35,6 +37,7 @@
+  * struct iris_inst - holds per video instance parameters
+  *
+  * @list: used for attach an instance to the core
++ * @kref: reference count, keeps the instance alive while the IRQ thread uses it
+  * @core: pointer to core structure
+  * @session_id: id of current video session
+  * @hfi_session_ops: iris HFI session ops
+@@ -82,6 +85,7 @@
+ 
+ struct iris_inst {
+ 	struct list_head		list;
++	struct kref			kref;
+ 	struct iris_core		*core;
+ 	u32				session_id;
+ 	const struct iris_hfi_session_ops	*hfi_session_ops;
+--- a/drivers/media/platform/qcom/iris/iris_probe.c
++++ b/drivers/media/platform/qcom/iris/iris_probe.c
+@@ -200,6 +200,8 @@
+ 	if (!core)
+ 		return;
+ 
++	cancel_delayed_work_sync(&core->sys_error_handler);
++
+ 	iris_core_deinit(core);
+ 
+ 	video_unregister_device(core->vdev_dec);
+@@ -215,8 +217,16 @@
+ 	struct iris_core *core =
+ 			container_of(work, struct iris_core, sys_error_handler.work);
+ 
++	/* like in iris_open(): runtime PM has to know that the hardware is on */
++	if (pm_runtime_resume_and_get(core->dev) < 0)
++		return;
++
+ 	iris_core_deinit(core);
+-	iris_core_init(core);
++	if (iris_core_init(core))
++		dev_err(core->dev, "failed to restart the firmware\n");
++
++	pm_runtime_mark_last_busy(core->dev);
++	pm_runtime_put_autosuspend(core->dev);
+ }
+ 
+ static int iris_probe(struct platform_device *pdev)
+--- a/drivers/media/platform/qcom/iris/iris_utils.c
++++ b/drivers/media/platform/qcom/iris/iris_utils.c
+@@ -92,6 +92,8 @@
+ 	mutex_lock(&core->lock);
+ 	list_for_each_entry(inst, &core->instances, list) {
+ 		if (inst->session_id == session_id) {
++			/* against a concurrent close(), see iris_inst_put() */
++			kref_get(&inst->kref);
+ 			mutex_unlock(&core->lock);
+ 			return inst;
+ 		}
+--- a/drivers/media/platform/qcom/iris/iris_utils.h
++++ b/drivers/media/platform/qcom/iris/iris_utils.h
+@@ -48,6 +48,7 @@
+ bool iris_fmt_is_8bit(u32 pixelformat);
+ bool iris_fmt_is_10bit(u32 pixelformat);
+ struct iris_inst *iris_get_instance(struct iris_core *core, u32 session_id);
++void iris_inst_put(struct iris_inst *inst);
+ void iris_helper_buffers_done(struct iris_inst *inst, unsigned int type,
+ 			      enum vb2_buffer_state state);
+ int iris_wait_for_session_response(struct iris_inst *inst, bool is_flush);
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -40,6 +40,22 @@
+ 	v4l2_fh_exit(&inst->fh);
+ }
+ 
++static void iris_inst_release(struct kref *kref)
++{
++	struct iris_inst *inst = container_of(kref, struct iris_inst, kref);
++
++	mutex_destroy(&inst->ctx_q_lock);
++	mutex_destroy(&inst->lock);
++	kfree(inst->fmt_src);
++	kfree(inst->fmt_dst);
++	kfree(inst);
++}
++
++void iris_inst_put(struct iris_inst *inst)
++{
++	kref_put(&inst->kref, iris_inst_release);
++}
++
+ static void iris_add_session(struct iris_inst *inst)
+ {
+ 	struct iris_core *core = inst->core;
+@@ -165,6 +181,7 @@
+ 	inst->domain = session_type;
+ 	inst->session_id = hash32_ptr(inst);
+ 	inst->state = IRIS_INST_DEINIT;
++	kref_init(&inst->kref);
+ 
+ 	mutex_init(&inst->lock);
+ 	mutex_init(&inst->ctx_q_lock);
+@@ -301,11 +318,7 @@
+ 	iris_check_num_queued_internal_buffers(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE);
+ 	iris_remove_session(inst);
+ 	mutex_unlock(&inst->lock);
+-	mutex_destroy(&inst->ctx_q_lock);
+-	mutex_destroy(&inst->lock);
+-	kfree(inst->fmt_src);
+-	kfree(inst->fmt_dst);
+-	kfree(inst);
++	iris_inst_put(inst);
+ 
+ 	return 0;
+ }
+--- a/drivers/media/platform/qcom/iris/iris_vpu_common.c
++++ b/drivers/media/platform/qcom/iris/iris_vpu_common.c
+@@ -231,13 +231,19 @@
+ 
+ void iris_vpu_power_off(struct iris_core *core)
+ {
++	/*
++	 * The threaded handler may be waiting for core->lock, which the caller
++	 * holds: don't wait for it here. It leaves the registers alone when
++	 * hw_on is cleared.
++	 */
++	if (!iris_vpu_watchdog(core, core->intr_status))
++		disable_irq_nosync(core->irq);
++	core->hw_on = false;
++
+ 	iris_opp_set_rate(core->dev, 0);
+ 	core->iris_platform_data->vpu_ops->power_off_hw(core);
+ 	core->iris_platform_data->vpu_ops->power_off_controller(core);
+ 	iris_unset_icc_bw(core);
+-
+-	if (!iris_vpu_watchdog(core, core->intr_status))
+-		disable_irq(core->irq);
+ }
+ 
+ int iris_vpu_power_on_controller(struct iris_core *core)
+@@ -487,6 +493,7 @@
+ 
+ 	iris_vpu_interrupt_init(core);
+ 	core->intr_status = 0;
++	core->hw_on = true;
+ 	enable_irq(core->irq);
+ 
+ 	return 0;
