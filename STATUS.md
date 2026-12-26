@@ -58,7 +58,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Bluetooth | ✅ Works | |
 | Bluetooth audio | 🟡 Partial | Media works, and the output can be switched. No call audio, and the output doesn't go back to the headphones after a call |
 | NFC | 🟡 Partial | The chip finds and identifies tags (tested with a Type 2 tag). No app or service for it installed yet |
-| GPS | 🟡 Partial | Finds the position, also behind a window (24 to 78 s), and Maps shows it. The final fix is not confirmed after a reboot yet |
+| GPS | ✅ Works | Also behind a window. The first position takes 24 to 78 s, no assistance data is used |
 | USB networking | ✅ Works | |
 | USB OTG | ✅ Works | |
 
