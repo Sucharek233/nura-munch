@@ -1,0 +1,192 @@
+Changes for phones
+
+- start looking for tags when the app opens, and switch NFC off when it closes
+- a button to open the address of a tag
+- show text from a tag as it is, addresses with "&" stayed empty
+- the app's own icon on the start page, Adwaita has no contactless-payment icon
+- current versions of the GTK bindings, like Debian's 0002-cargo-Relax-versions
+
+diff -urN a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml	2026-12-26 01:19:01.696947600 +0100
++++ b/Cargo.toml	2026-12-26 01:23:07.460285100 +0100
+@@ -6,8 +6,8 @@
+ license = "GPL-3.0-or-later"
+ 
+ [dependencies]
+-gtk = { package = "gtk4", version = "0.9" }
+-adw = { package = "libadwaita", version = "0.7", features = ["v1_4"] }
++gtk = { package = "gtk4", version = "0.10.3", features = ["v4_10"] }
++adw = { package = "libadwaita", version = "0.8", features = ["v1_4"] }
+ zbus = { version = "5", default-features = false, features = ["tokio"] }
+ zbus_names = "4"
+ tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time"] }
+diff -urN a/src/main.rs b/src/main.rs
+--- a/src/main.rs	2026-12-26 01:19:01.578271500 +0100
++++ b/src/main.rs	2026-12-26 01:23:07.523259500 +0100
+@@ -15,7 +15,41 @@
+ fn main() -> glib::ExitCode {
+     let app = adw::Application::builder().application_id(APP_ID).build();
+     app.connect_activate(build_ui);
+-    app.run()
++    let code = app.run();
++    switch_off();
++    code
++}
++
++// Adapter in use, to switch it off again at the end
++static ADAPTER: Mutex<Option<OwnedObjectPath>> = Mutex::new(None);
++
++/// Stop polling and switch the reader off, neard would leave it on.
++fn switch_off() {
++    let Some(path) = ADAPTER.lock().unwrap().take() else {
++        return;
++    };
++    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
++        return;
++    };
++    let result = rt.block_on(async {
++        tokio::time::timeout(std::time::Duration::from_secs(3), async {
++            let conn = zbus::Connection::system().await?;
++            let adapter = neard::AdapterProxy::builder(&conn)
++                .path(path)?
++                .build()
++                .await?;
++            // fails if it is not polling right now
++            adapter.stop_poll_loop().await.ok();
++            adapter.set_powered(false).await?;
++            zbus::Result::Ok(())
++        })
++        .await
++    });
++    match result {
++        Ok(Ok(())) => {}
++        Ok(Err(e)) => eprintln!("cannot switch NFC off: {}", e),
++        Err(_) => eprintln!("cannot switch NFC off: timeout"),
++    }
+ }
+ 
+ // Global channel for sending poll commands from GTK thread to tokio task
+@@ -34,7 +68,7 @@
+         .build();
+ 
+     let status_page = adw::StatusPage::builder()
+-        .icon_name("contactless-payment-symbolic")
++        .icon_name(APP_ID)
+         .title("Ready to Scan")
+         .description("Tap an NFC tag against your device")
+         .build();
+@@ -203,7 +237,7 @@
+         NfcEvent::NeardConnected => {
+             // neard appeared but we haven't found adapters yet;
+             // reset from a previous "not running" warning.
+-            status_page.set_icon_name(Some("contactless-payment-symbolic"));
++            status_page.set_icon_name(Some(APP_ID));
+             status_page.set_title("Ready to Scan");
+         }
+         NfcEvent::NoAdapter => {
+@@ -219,13 +253,14 @@
+         }
+         NfcEvent::AdapterReady(adapter_path) => {
+             let name = adapter_path.rsplit('/').next().unwrap_or(adapter_path);
+-            status_page.set_icon_name(Some("contactless-payment-symbolic"));
++            status_page.set_icon_name(Some(APP_ID));
+             status_page.set_title("Ready to Scan");
+             status_page.set_description(Some(&format!(
+                 "Adapter {} ready – press ▶ to start polling",
+                 name
+             )));
+             poll_button.set_sensitive(true);
++            poll_button.set_active(true);
+         }
+         NfcEvent::PollStateChanged(polling) => {
+             poll_button.set_active(*polling);
+@@ -268,7 +303,13 @@
+                 }
+                 _ => {
+                     let title = format!("Record {} – {}", i + 1, rec.type_label());
+-                    add_row(records_group, &title, &rec.summary());
++                    let row = add_row(records_group, &title, &rec.summary());
++                    match rec {
++                        NdefContent::Uri { uri } | NdefContent::SmartPoster { uri, .. } => {
++                            add_open_button(&row, uri, toast_overlay);
++                        }
++                        _ => {}
++                    }
+                 }
+             }
+         }
+@@ -452,13 +493,44 @@
+     Ok(name)
+ }
+ 
+-fn add_row(group: &adw::PreferencesGroup, title: &str, value: &str) {
++/// Let the user open the address of a tag, if it is of a harmless kind.
++fn add_open_button(row: &adw::ActionRow, uri: &str, toast_overlay: &adw::ToastOverlay) {
++    let scheme = uri.split(':').next().unwrap_or("").to_ascii_lowercase();
++    if !["http", "https", "mailto", "tel", "sms", "geo"].contains(&scheme.as_str()) {
++        return;
++    }
++    let button = gtk::Button::builder()
++        .label("Open")
++        .valign(gtk::Align::Center)
++        .build();
++    let uri = uri.to_string();
++    let toast_overlay = toast_overlay.clone();
++    button.connect_clicked(move |button| {
++        let window = button.root().and_downcast::<gtk::Window>();
++        let toast_overlay = toast_overlay.clone();
++        gtk::UriLauncher::new(&uri).launch(
++            window.as_ref(),
++            gtk::gio::Cancellable::NONE,
++            move |result| {
++                if result.is_err() {
++                    toast_overlay.add_toast(adw::Toast::new("No app can open this address"));
++                }
++            },
++        );
++    });
++    row.add_suffix(&button);
++}
++
++fn add_row(group: &adw::PreferencesGroup, title: &str, value: &str) -> adw::ActionRow {
++    // the text comes from the tag, it is not markup
+     let row = adw::ActionRow::builder()
++        .use_markup(false)
+         .title(title)
+         .subtitle(value)
+         .subtitle_selectable(true)
+         .build();
+     group.add(&row);
++    row
+ }
+ 
+ fn clear_pref_group(group: &adw::PreferencesGroup) {
+@@ -544,6 +616,10 @@
+ }
+ 
+ async fn dbus_main_loop(tx: std::sync::mpsc::Sender<NfcEvent>) -> zbus::Result<()> {
++    // Before the first event, which already starts polling
++    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
++    POLL_CMD.lock().unwrap().replace(cmd_tx);
++
+     let conn = zbus::Connection::system().await?;
+ 
+     let om = zbus::fdo::ObjectManagerProxy::builder(&conn)
+@@ -608,9 +684,6 @@
+     let mut added_stream = om.receive_interfaces_added().await?;
+     let mut removed_stream = om.receive_interfaces_removed().await?;
+ 
+-    let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<bool>();
+-    POLL_CMD.lock().unwrap().replace(cmd_tx);
+-
+     loop {
+         tokio::select! {
+             Some(signal) = added_stream.next() => {
+@@ -673,6 +746,7 @@
+             }
+             Some(start) = cmd_rx.recv() => {
+                 if let Some(ref ap) = adapter_path {
++                    ADAPTER.lock().unwrap().replace(ap.clone());
+                     let adapter = neard::AdapterProxy::builder(&conn)
+                         .path(ap.as_ref())?
+                         .build()

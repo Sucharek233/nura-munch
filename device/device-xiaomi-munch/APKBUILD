@@ -2,7 +2,7 @@
 pkgname=device-xiaomi-munch
 pkgdesc="Xiaomi POCO F4"
 pkgver=1
-pkgrel=25
+pkgrel=26
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT"
 arch="aarch64"
@@ -24,9 +24,12 @@ depends="
 	linux-firmware-qca
 	linux-firmware-ath11k
 	munch-modem
+	neard
+	neard-systemd
 	py3-gobject3
 	qsee-supplicant
 "
+_pmb_recommends="gnfc" # app for NFC tags
 makedepends="devicepkg-dev"
 replaces="gdm" # org.gnome.login-screen.gschema.xml
 source="
@@ -151,7 +154,7 @@ package() {
 sha512sums="
 9aaef3c41133c5c254bbaee0c6dd4e2322bc0cf50cf4ec882f091e6aaea8c247c52ea29dfbdaff2472afc2e23d8003a5483b8d98bda707e6b2fbea3a3e599a95  deviceinfo
 c535c211a6d594605e0e2af3536e457b4b6a4b833f26efda4dbd514597d080393a621338c274173f4633eadefc0c2ae830f7ceaa4cbe56a1e6715ff825af18f1  modules-initfs
-8337e611d25e310773a2183e5af56168ec29b09e01a2a3e09c0315b06b8b2a731b218710c4e6ba2c1d6d77a7d28aaf36b14ac29deccb3d78d58b864450804545  80-device-xiaomi-munch.preset
+132e46e1bd22515db11954e78d6ef003594820a70536579553ae61b0411967afaebb268d8880686bb608c1fc960d46f44a06ee9f3075703ef24f6fa705ccb1dd  80-device-xiaomi-munch.preset
 484633681cf20c90a8b5ecc1912981a763c09b166be099800d71e62d7298fd59df598f37aa0b42c06f9265308f26e7cbb464be890739b78dee01504e935809c7  munch-sensors-registry.service
 2e2d8fe930a3b4071d7a190f883b525386c0016de67c05257113711e9a49a643d7bc308d66db91c60386d21287ddf03644c6aefbe910592edd45a3baeea3f71b  munch-sensors-registry.sh
 18dfa9c60fdc8f2f13af9a0754a491f52e99042c43d371365c7b09b47e6bbcf27256f726ea1d71a113f1ccb506f9fc7e0d643614b99a727a9fdf7e1a2145aec5  feedbackd-theme.json

@@ -176,7 +176,10 @@ ringing stopped when the caller hung up. Open:
   the same pictures as software decoding. 150 frames of 1080p H.264 to the GPU:
   0.4 to 0.5 s of CPU time, 2.6 s in software. Reading the pictures with the CPU
   is slow (uncached memory), so players have to pass them on to the GPU.
-- **NFC**: the kernel driver finds tags. No service installed yet (`neard`).
+- **NFC**: the kernel driver finds tags, `neard` makes them available to apps.
+  App: [GNFC](https://salsa.debian.org/manut/gnfc), found through the
+  [postmarketOS wiki](https://wiki.postmarketos.org/wiki/NFC), with changes for
+  phones (`device/gnfc`). NFC is only on while the app is open.
 
 ### Parked: hardware video decoding freezes the phone
 

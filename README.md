@@ -67,6 +67,11 @@ the F4's sensor application, which lays out its messages differently.
 - Xiaomi's stock ROM `munch_global_images_OS1.0.12.0.ULMMIXM_14.0`: the sensor
   application `gfmun`, and its message layout, worked out from `libgf_hal.so`
 
+**NFC app.** [GNFC](https://salsa.debian.org/manut/gnfc) (GPL-3.0-or-later),
+packaged for Debian by Manuel Traut, with a few changes of ours, and
+[neard](https://github.com/linux-nfc/neard). Found through the
+[postmarketOS wiki](https://wiki.postmarketos.org/wiki/NFC).
+
 Sources for the other hardware are listed in [docs/HARDWARE.md](docs/HARDWARE.md)
 and in the headers of the patches.
 

@@ -1,0 +1,50 @@
+# App to read NFC tags, talks to neard
+pkgname=gnfc
+pkgver=0.1.0
+pkgrel=0
+_commit=58a66b8a448766ed162fa4fc1d0b5328dc0e289b
+pkgdesc="Read NFC tags"
+url="https://salsa.debian.org/manut/gnfc"
+arch="aarch64"
+license="GPL-3.0-or-later"
+depends="neard"
+makedepends="
+	cargo
+	desktop-file-utils
+	gtk4.0-dev
+	libadwaita-dev
+	meson
+"
+options="net" # cargo
+source="
+	gnfc-$_commit.tar.gz::https://salsa.debian.org/manut/gnfc/-/archive/$_commit/gnfc-$_commit.tar.gz
+	0001-changes-for-phones.patch
+	Cargo.lock
+"
+builddir="$srcdir/gnfc-$_commit"
+
+prepare() {
+	default_prepare
+	# upstream has no lock file
+	cp "$srcdir"/Cargo.lock .
+	cargo fetch --target="$CTARGET" --locked
+}
+
+build() {
+	abuild-meson . output
+	meson compile -C output
+}
+
+check() {
+	meson test -C output --print-errorlogs
+}
+
+package() {
+	DESTDIR="$pkgdir" meson install --no-rebuild -C output
+}
+
+sha512sums="
+c2cfb283e9a09d694894e8c94e7817a5a978070d0ba263276d07bcd1b4af9adca824fd1d1e4a2a35d11876b262de29ae914aa2dd6e0141d482f488e392d0e543  gnfc-58a66b8a448766ed162fa4fc1d0b5328dc0e289b.tar.gz
+118314ed25813dd8990a43e957f87cbbfa3fb11ea7cfeb7a617ca3250a18d1ce3541b05d5939565b3c96f258831ab67e83f88a0af6f47c8d53328a7f7763e579  0001-changes-for-phones.patch
+44b653ee93d3b566c84e5b5ff186b164ff0d7eff6de46726caa78fe3f00350237682058b9b97be018af635399094d090888dff41ea52227c4cf4a32ffeba8f71  Cargo.lock
+"
