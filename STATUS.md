@@ -19,7 +19,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 | Flashing | 🟡 Partial | Root filesystem flashed to its own partition, kernel started with `fastboot boot`. A permanent install is untested |
 | Internal storage | ✅ Works | |
 | Screen | ✅ Works | 120 Hz |
-| 60 Hz mode | ❌ Broken | Phosh switches straight back to 120 Hz |
+| 60 Hz mode | ❌ Broken | The panel flickers while something moves. Phosh ignores the setting anyway (fix ready in `device/phoc`, not in the images) |
 | Touchscreen | ✅ Works | |
 | Buttons | ✅ Works | |
 

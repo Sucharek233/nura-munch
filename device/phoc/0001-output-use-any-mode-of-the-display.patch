@@ -1,0 +1,18 @@
+output: Use any of the display's modes, not just the preferred one
+
+When a client asks for a mode that isn't the preferred one, the mode was
+taken for a custom one of size 0x0 and replaced by the preferred mode, while
+the client was told that it worked. So 60 Hz could not be chosen on a 120 Hz
+display.
+
+--- a/src/output.c
++++ b/src/output.c
+@@ -1943,7 +1943,7 @@
+   PhocOutputConfig *oc = phoc_output_config_new (phoc_output_get_identifier (self));
+ 
+   oc->enable = TRUE;
+-  if (head->state.mode && head->state.mode->preferred) {
++  if (head->state.mode) {
+     oc->mode.width = head->state.mode->width;
+     oc->mode.height = head->state.mode->height;
+     oc->mode.refresh_rate = head->state.mode->refresh / 1000.0;

@@ -39,7 +39,18 @@ gadget and USB host work. Changes from the alioth DTS it started from (see
 
 - Native L11R panel driver (0004) at 120 Hz; touch on the FT3658U id (0005).
 - Screen off/on works.
-- 60 Hz: phosh reverts to 120 Hz on apply. Parked.
+- 60 Hz, parked. Two problems:
+  - phoc ignores every mode but the preferred one and still reports success.
+    `device/phoc` fixes that. It is not part of the images, because it would
+    offer a mode that flickers. Without it:
+    `wlr-randr --output DSI-1 --custom-mode 1080x2400@60Hz`
+  - the panel flickers at 60 Hz, only while something moves on the screen. The
+    setup commands are the same as stock's. No change from stock's flat mode,
+    its timing switch or its wake-up commands. With the panel at 120 Hz and the
+    display controller at 60 it flickers too, with artefacts at the top.
+  - ideas: keep the DSI clock of 120 Hz (ours drops by a quarter, stock uses
+    1.1 GHz for all rates), measure TE and line the frames up with it, the
+    stock 90 Hz mode, or 120 Hz with phosh drawing at most 60 frames
 
 ## M3: battery and charging
 
