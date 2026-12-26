@@ -1,0 +1,106 @@
+GPS: take the engine lock off while it is running
+
+ModemManager locks network requests for the position ("MT") when it sets the
+modem up. The SDX55 then refuses to start GPS for the phone as well, with
+"GeneralError". Unlock before starting, and lock again after stopping.
+
+--- a/src/mm-shared-qmi.c
++++ b/src/mm-shared-qmi.c
+@@ -5894,6 +5894,21 @@
+     g_object_unref (task);
+ }
+ 
++/* The MT lock should only stop requests from the network, but the SDX55 then
++ * refuses ours, too. So take it off while the engine is running. */
++static void
++loc_set_engine_lock (QmiClientLoc        *client,
++                     QmiLocLockType       type,
++                     GAsyncReadyCallback  callback,
++                     gpointer             user_data)
++{
++    g_autoptr(QmiMessageLocSetEngineLockInput) input = NULL;
++
++    input = qmi_message_loc_set_engine_lock_input_new ();
++    qmi_message_loc_set_engine_lock_input_set_lock_type (input, type, NULL);
++    qmi_client_loc_set_engine_lock (client, input, 10, NULL, callback, user_data);
++}
++
+ static void
+ loc_stop_ready (QmiClientLoc *client,
+                 GAsyncResult *res,
+@@ -5923,6 +5938,8 @@
+ 
+     g_clear_error (&error);
+     qmi_message_loc_stop_output_unref (output);
++
++    loc_set_engine_lock (client, QMI_LOC_LOCK_TYPE_MT, NULL, NULL);
+ 
+     self = g_task_get_source_object (task);
+     priv = get_private (self);
+@@ -6481,6 +6498,7 @@
+ 
+     if (!qmi_message_loc_start_output_get_result (output, &error)) {
+         g_prefix_error (&error, "Couldn't start GPS engine: ");
++        loc_set_engine_lock (client, QMI_LOC_LOCK_TYPE_MT, NULL, NULL);
+         g_task_return_error (task, error);
+         g_object_unref (task);
+         qmi_message_loc_start_output_unref (output);
+@@ -6504,6 +6522,33 @@
+     qmi_message_loc_register_events_input_unref (input);
+ }
+ 
++static void
++loc_start_unlock_ready (QmiClientLoc *client,
++                        GAsyncResult *res,
++                        GTask        *task)
++{
++    g_autoptr(QmiMessageLocSetEngineLockOutput) output = NULL;
++    g_autoptr(QmiMessageLocStartInput)          input = NULL;
++    g_autoptr(GError)                           error = NULL;
++
++    /* Not fatal, starting may work anyway */
++    output = qmi_client_loc_set_engine_lock_finish (client, res, &error);
++    if (!output || !qmi_message_loc_set_engine_lock_output_get_result (output, &error))
++        mm_obj_dbg (g_task_get_source_object (task),
++                    "couldn't unlock GPS engine: %s", error->message);
++
++    input = qmi_message_loc_start_input_new ();
++    qmi_message_loc_start_input_set_session_id (input, DEFAULT_LOC_SESSION_ID, NULL);
++    qmi_message_loc_start_input_set_intermediate_report_state (input, QMI_LOC_INTERMEDIATE_REPORT_STATE_DISABLE, NULL);
++    qmi_message_loc_start_input_set_minimum_interval_between_position_reports (input, 1000, NULL);
++    qmi_message_loc_start_input_set_fix_recurrence_type (input, QMI_LOC_FIX_RECURRENCE_TYPE_REQUEST_PERIODIC_FIXES, NULL);
++    qmi_client_loc_start (client,
++                          input,
++                          10,
++                          NULL,
++                          (GAsyncReadyCallback) loc_start_ready,
++                          task);
++}
+ 
+ static void
+ start_gps_engine (MMSharedQmi         *self,
+@@ -6542,20 +6587,10 @@
+                                         MM_PORT_QMI_FLAG_DEFAULT,
+                                         NULL);
+     if (client) {
+-        QmiMessageLocStartInput *input;
+-
+-        input = qmi_message_loc_start_input_new ();
+-        qmi_message_loc_start_input_set_session_id (input, DEFAULT_LOC_SESSION_ID, NULL);
+-        qmi_message_loc_start_input_set_intermediate_report_state (input, QMI_LOC_INTERMEDIATE_REPORT_STATE_DISABLE, NULL);
+-        qmi_message_loc_start_input_set_minimum_interval_between_position_reports (input, 1000, NULL);
+-        qmi_message_loc_start_input_set_fix_recurrence_type (input, QMI_LOC_FIX_RECURRENCE_TYPE_REQUEST_PERIODIC_FIXES, NULL);
+-        qmi_client_loc_start (QMI_CLIENT_LOC (client),
+-                              input,
+-                              10,
+-                              NULL,
+-                              (GAsyncReadyCallback) loc_start_ready,
+-                              task);
+-        qmi_message_loc_start_input_unref (input);
++        loc_set_engine_lock (QMI_CLIENT_LOC (client),
++                             QMI_LOC_LOCK_TYPE_NONE,
++                             (GAsyncReadyCallback) loc_start_unlock_ready,
++                             task);
+         return;
+     }
+ 

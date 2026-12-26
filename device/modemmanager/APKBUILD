@@ -4,7 +4,7 @@
 maintainer="Achill Gilgenast <achill@achill.org>"
 pkgname=modemmanager
 pkgver=1.25.95_git20261117
-pkgrel=54
+pkgrel=55
 _commit=2c0ecd73fc024f3f906a38b4490f31bee65b437e
 pkgdesc="ModemManager library"
 url="https://www.freedesktop.org/wiki/Software/ModemManager"
@@ -54,6 +54,7 @@ source="https://gitlab.freedesktop.org/mobile-broadband/ModemManager/-/archive/$
 	0001-intel-XMM7360-fix-big-endian-handling-of-ASN-integer.patch
 	0100-sdx55-flashless-qcom-soc.patch
 	0101-dual-sim-primary-slot.patch
+	0102-qmi-unlock-gps-while-running.patch
 	"
 #builddir="$srcdir"/ModemManager-$pkgver
 builddir="$srcdir"/ModemManager-$_commit
@@ -110,4 +111,5 @@ sha512sums="
 f06e9b89acab5b61c5965658d62551b0f168066384674f7c4dd56feb6f811c82c640470e634e32d8c4ef62290588cf974aa5f213e5c67e797a06d33e61fa24ec  0001-intel-XMM7360-fix-big-endian-handling-of-ASN-integer.patch
 847a57c2fcbfca0e542e94e6968753c09196edb139561d0d667528e2c8fd4adfa7577fbb1eed906ad0cdfb0459af1fc9c16b89d4e7a2b1933ad7a9b14a5c66e1  0100-sdx55-flashless-qcom-soc.patch
 e20649abad136ed9132b6216ebbabc2eb030df268646696404cc4115b7f1e9b1fee7dc741ffb1f1734cc6cc68b9e51e6b7173ebc66121fa498bfa79e2303f130  0101-dual-sim-primary-slot.patch
+7c2c08966ee38455a467f5faa2028f3db626be3865e70de8b7b61be0a4a509e00f61030e1cc2838aa3bc0e1cbdb61adc4265c4c78c3f431d717c66811843261b  0102-qmi-unlock-gps-while-running.patch
 "
