@@ -1,7 +1,7 @@
 pkgname=munch-modem
 pkgdesc="SDX55 modem bring-up for the Xiaomi POCO F4 (munch)"
 pkgver=1
-pkgrel=17
+pkgrel=18
 _tqftp=1.3
 url="https://github.com/Sucharek233/nura-munch"
 license="MIT AND BSD-3-Clause"
@@ -45,8 +45,10 @@ source="
 	80-munch-modem.preset
 	modemmanager-after-munch-modem.conf
 	munch-callaudio.py
+	munch-callaudio-headset.py
 	callaudio-user.service
 	79-munch-callaudio.rules
+	munch-callaudio-modules.conf
 "
 builddir="$srcdir/tqftpserv-$_tqftp"
 
@@ -67,6 +69,7 @@ package() {
 	install -Dm755 "$srcdir/munch-modem-firmware.sh" "$d/firmware"
 	install -Dm755 "$srcdir/munch-modem-recover.sh" "$d/recover"
 	install -Dm755 "$srcdir/munch-callaudio.py" "$d/callaudio"
+	install -Dm755 "$srcdir/munch-callaudio-headset.py" "$d/callaudio-headset"
 	# part of the user's session, like PulseAudio
 	install -Dm644 "$srcdir/callaudio-user.service" \
 		"$pkgdir/usr/lib/systemd/user/munch-callaudio.service"
@@ -74,6 +77,8 @@ package() {
 	ln -s ../munch-callaudio.service \
 		"$pkgdir/usr/lib/systemd/user/graphical-session.target.wants/munch-callaudio.service"
 	install -Dm644 "$srcdir"/munch-*.service -t "$pkgdir/usr/lib/systemd/system"
+	install -Dm644 "$srcdir/munch-callaudio-modules.conf" \
+		"$pkgdir/usr/lib/modules-load.d/munch-callaudio.conf"
 	install -Dm644 "$srcdir/munch-modem-modprobe.conf" "$pkgdir/usr/lib/modprobe.d/munch-modem.conf"
 	install -Dm644 "$srcdir/modemmanager-after-munch-modem.conf" \
 		"$pkgdir/usr/lib/systemd/system/ModemManager.service.d/50-after-munch-modem.conf"
@@ -103,7 +108,9 @@ a17290b8d40ccfdf64456e8ebf163ff1f1cba543d4d486098d5e7638a741b61189ae00636d2b43c6
 2692d0873894d6623ba7dc11214f4b723d663d756c6d933b980ff4c745aa453a8df41ca51cb7fd70adf1b2a9f8210dbebf8b71edd530d129da11b6662cebab98  77-mm-sdx55-qrtr.rules
 e7b5d0ef8fabe17d9008c6cbdfe46e5a528b10b34c21c30debb7d1f68941ba26f7ea088df6a367d91802893885681465f45979b84d92a5356756eda1d8e3c43e  80-munch-modem.preset
 90547fda166d4f22dd70e4dcedad9b6c9b06fb2761b9031c9e9464939acc20902de855d2f215def46b2d84f0162ee1974ebd1ebc11dce8b834b1e3079ef7125c  modemmanager-after-munch-modem.conf
-85dcad767b4b65bc0b21e808f6ac4db4686f3e9d410ea8e14027b7d2815c34e47ec688608c4c6b0b8b6f0aaa340023bd098068c9f51ee95731d73a0ab72b7695  munch-callaudio.py
+6b641c0e7b128988a23a3a233d2c64ff99f3ae34d826975b0292cd5c58c4c3889052a3e06da2fd9a70a6abaea0a59ebf80aea29b479440387c022735c5f42eff  munch-callaudio.py
+8827fe2a18e640ae92a473e61506e5d95f204e3d42cb7238e953702dbda0f944db7a18319f4dec5cfc952cbcca5663fc028060f9a01852c9470e48cf03973f0c  munch-callaudio-headset.py
 9346650eb48326557f9b4c5a20d0825a852e7656a015eeebd805c207d9f581f500ffdb790b2dad4cc4bb117094642cd872a8e5ab4c0818fd31ecbe4407461269  callaudio-user.service
-8c9b69d813ec1768867d7b80f0122caee53344c6ddf9770ada13c0906ad363ed56f5f92c151c6a9217c33ca0124a9476b84779c5aa9f39e87147acae4cc0d8bb  79-munch-callaudio.rules
+f9c4c4048087617049d136b3f262b3f002e39a04ef044114aa3efd7698e57ad3b991e182d76ce2e249c37c308e210d56e24b556aec6752a426db981c18e3c6a2  79-munch-callaudio.rules
+9b08f7555f3c03e11f42d5bd068f2bb559c9ba0be4d82ef9905c5629a53d69c916790e589e88c75777931720be31103e12c7e48be83ce3af79c6820b683f3cbb  munch-callaudio-modules.conf
 "

@@ -4,7 +4,7 @@
 _flavor="postmarketos-qcom-sm8250-munch"
 pkgname=linux-$_flavor
 pkgver=7.3.0
-pkgrel=40
+pkgrel=41
 pkgdesc="Mainline kernel fork for SM8250, Xiaomi POCO F4"
 arch="aarch64"
 _carch="arm64"
@@ -65,6 +65,7 @@ source="
 	0020-asoc-sm8250-two-microphones.patch
 	0021-input-goodix-fingerprint-sensor.patch
 	0022-tee-qseecom-trusted-applications.patch
+	0023-asoc-qdsp6-call-audio-for-bluetooth.patch
 "
 builddir="$srcdir/linux-$_tag"
 
@@ -103,7 +104,7 @@ package() {
 
 sha512sums="
 a8f05618a6e3dca7972c2367901771279ef323b1c4b87f74fc2f9faef5934fe68d8e86c149296cefc340cbdc9af15e34a8283d92da71e1887efb6bac4bb6010c  linux-postmarketos-qcom-sm8250-sm8250-7.3.0.tar.gz
-09163ae221a39627c4b16459c23bbe2957e14a2b35e818917806d8a5080a99f676a9cd394ec8fcc966fe25217987251c1413699f0ea8a2997f12b9b20a6e799e  config-postmarketos-qcom-sm8250-munch.aarch64
+0ce8941a3a0d2946965fdca9af650b46742462f784002a74d4016ab55f7b00d9f9f2f1d7152f1cc203c71fdad66047109dc094454063d4934517af96f7106eb0  config-postmarketos-qcom-sm8250-munch.aarch64
 53f81d8f34a1cf791becb500daf7ffd8595dd1b2c61e5c24e044c70852446486b62afa5e9627e9e9aa788c4063d5bb8f5395511ee384e3e3068a7cd125abeedd  sm8250-xiaomi-munch.dts
 d841d4059877120d35036710a6cf4f138d97fe44a68135d9e78a6341e9ce43a07757ec85ba0fa96a9f417b8c1c25b5778fe6aa878375e36292fe8843eb921bb2  0001-alioth-panel-and-touchscreen-drivers.patch
 03350cca530886dc054fd71ad7abee52d1ff1539bdf779f8d54b8e5517c48ed286203067361248b6d70b75611e35156d53bacbcdc7990b1a4e385dc89c52562a  0002-aw86927-dt-configurable-resonance.patch
@@ -127,4 +128,5 @@ d446fba3863a59cbcaaeabf4ad2ed3ad53545d3c30a1c7577c08788093656e7d97ebbd0c99ca8129
 a97945c0831ff9d9779a9f174085aa1e3e5884f4252497eb272e1966bc3421d677353874be11f2c1ef12b0268573550ebd5badb95af940cd17e7a1577cca2b89  0020-asoc-sm8250-two-microphones.patch
 6a4030875446a8505a75a88b0f9e67197680f9abc06e2f6676979d778ca7491375e6e28fb3b046c305f15b611b3481ce6eaf74d76286bce96b5fbb01bf71a1be  0021-input-goodix-fingerprint-sensor.patch
 116e893d378dca2fadce23cb986c7176270a8d6ca6a31ec6b2f99233e7c34185b9f718bdbfad252cc06a00d8df55135ccc6d8d145b6d1c19cc365bf18f54b7bb  0022-tee-qseecom-trusted-applications.patch
+ecbad4a26a2d3694cda9d5ff94625ad3a0508cb7c49a61c4d2daa50367802eb90874d5de2d4f40da06a74366eb2553194af11efe1c6d3d71503bb54f6567d7c7  0023-asoc-qdsp6-call-audio-for-bluetooth.patch
 "

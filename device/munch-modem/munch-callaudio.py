@@ -5,6 +5,9 @@ The audio DSP and the modem exchange the speech themselves, the kernel's
 q6voice driver only has to be told when. The DSP uses the speaker and
 microphone ports as they are, so keep both open during a call. Runs in the
 user's session because PulseAudio does.
+
+A Bluetooth headset is out of the DSP's reach. For that the call uses the
+"proxy" ports, and callaudio-headset carries the sound from there.
 """
 import glob
 import json
@@ -40,6 +43,18 @@ SPEAKER_DB = -5
 CARD = "alsa_output.platform-sound."
 MIC = "alsa_input.platform-sound."
 
+# the kernel driver's parameters: port and channels of speaker and microphone
+PORTS = {"rx_port": 0x1004, "tx_port": 0xb037, "rx_channels": 2,
+         "tx_channels": 1}
+PROXY_PORTS = {"rx_port": 0x2000, "tx_port": 0x2001, "rx_channels": 1,
+               "tx_channels": 1}
+PARAMETERS = "/sys/module/q6voice/parameters/"
+PROXY = "/dev/q6afe-proxy"
+HEADSET = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                       "callaudio-headset")
+HEADSET_PROFILES = ("handsfree_head_unit", "headset_head_unit")
+MUSIC_PROFILE = "a2dp_sink"
+
 log = logging.getLogger("callaudio")
 
 
@@ -56,6 +71,10 @@ class CallAudio:
         self.control("TX_AIF1_CAP Mixer DEC1", 1)
         self.on = False
         self.muted = False
+        self.speaker = False
+        self.route = None       # the headset's card and profile, or None
+        self.headsets = set()   # cards whose profile we changed
+        self.checking = 0
         self.retry = 0
         self.tries = 0
 
@@ -118,7 +137,8 @@ class CallAudio:
             self.calls[path] = args[1]
         self.update()
 
-    # callaudiod: the mute button only reaches PulseAudio's side of the mic
+    # callaudiod: the mute button only reaches PulseAudio's side of the mic, and
+    # the speaker button only the phone's own card
 
     def on_callaudiod(self, _con, _sender, _path, _iface, _signal, args):
         changed = args.unpack()[1]
@@ -126,6 +146,73 @@ class CallAudio:
             self.muted = changed["MicState"] == 0
             if self.on:
                 self.write("mute", int(self.muted))
+        if "SpeakerState" in changed:
+            self.speaker = changed["SpeakerState"] == 1
+            self.check_route()
+
+    # Bluetooth headsets
+
+    def pactl(self, *args):
+        try:
+            return subprocess.run(["pactl", *args], check=True, timeout=5,
+                                  stdout=subprocess.PIPE).stdout
+        except (OSError, subprocess.SubprocessError) as e:
+            log.error("pactl %s: %s", args[0], e)
+            return b""
+
+    def find_headset(self):
+        """card and profile of a headset that can take calls"""
+        try:
+            for card in json.loads(self.pactl("-f", "json", "list", "cards")):
+                if not card["name"].startswith("bluez_card."):
+                    continue
+                for profile in HEADSET_PROFILES:
+                    if card["profiles"].get(profile, {}).get("available"):
+                        return card["name"], profile
+        except (ValueError, KeyError):
+            pass
+        return None
+
+    def check_route(self):
+        """follow the speaker button, and headsets that come and go"""
+        self.checking = 0
+        if self.wanted() and self.tries:
+            headset = self.find_headset() if os.path.exists(PROXY) else None
+            if (None if self.speaker else headset) != self.route or \
+                    not self.streams_alive():
+                self.halt()
+                self.start()
+        return False
+
+    def choose_route(self):
+        headset = self.find_headset() if os.path.exists(PROXY) else None
+        self.route = None if self.speaker else headset
+        if headset:
+            # Turned off while the phone's own speaker is in use, PulseAudio
+            # would play the call there otherwise
+            card, profile = headset
+            self.headsets.add(card)
+            self.pactl("set-card-profile", card,
+                       profile if self.route else "off")
+        ports = PROXY_PORTS if self.route else PORTS
+        try:
+            for name, value in ports.items():
+                with open(PARAMETERS + name, "w") as f:
+                    f.write(str(value))
+        except OSError as e:
+            log.error("%s", e)
+        log.info("the call is on %s", "the headset" if self.route
+                 else "the phone")
+
+    def restore_headsets(self):
+        """back to music, and the sound back to them"""
+        for card in self.headsets:
+            if self.pactl("list", "short", "cards").find(card.encode()) < 0:
+                continue
+            self.pactl("set-card-profile", card, MUSIC_PROFILE)
+            self.pactl("set-default-sink", "%s.%s" % (
+                card.replace("bluez_card", "bluez_sink"), MUSIC_PROFILE))
+        self.headsets = set()
 
     # the sound
 
@@ -242,11 +329,17 @@ class CallAudio:
             return True
         if not events:
             return False
-        if b" on sink #" in events:
+        if b" on sink #" in events and not self.route:
             self.set_volume()
+        if b" on card #" in events and not self.checking:
+            # not at once: a headset takes a moment to be complete
+            self.checking = GLib.timeout_add(700, self.check_route)
         return True
 
     def open_streams(self):
+        if self.route:
+            self.streams.append(subprocess.Popen([HEADSET, self.route[0]]))
+            return
         for cmd, out in (("pacat", None), ("parec", subprocess.DEVNULL)):
             self.streams.append(subprocess.Popen(
                 [cmd, *PCM, "--stream-name=" + cmd] +
@@ -268,7 +361,8 @@ class CallAudio:
             return False
         if not self.streams_alive():
             self.close_streams()
-            if not self.mono_mic:
+            self.choose_route()
+            if not self.route and not self.mono_mic:
                 self.set_stereo_mic(False)
             self.open_streams()
             self.watch_volume()
@@ -280,7 +374,8 @@ class CallAudio:
     def start_dsp(self):
         if not self.wanted() or self.on:
             return False
-        self.set_volume()
+        if not self.route:
+            self.set_volume()
         if self.write("stage", STAGE_CALL):
             log.info("call audio on")
             self.on = True
@@ -291,7 +386,7 @@ class CallAudio:
             self.retry = GLib.timeout_add(1000, self.start)
         return False
 
-    def stop(self):
+    def halt(self):
         if self.retry:
             GLib.source_remove(self.retry)
             self.retry = 0
@@ -301,6 +396,13 @@ class CallAudio:
             log.info("call audio off")
             self.on = False
         self.close_streams()
+
+    def stop(self):
+        self.halt()
+        if self.checking:
+            GLib.source_remove(self.checking)
+            self.checking = 0
+        self.restore_headsets()
         if self.mono_mic:
             self.set_stereo_mic(True)
         self.set_gain(AMP_GAIN)

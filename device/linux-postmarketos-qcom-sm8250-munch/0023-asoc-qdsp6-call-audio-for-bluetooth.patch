@@ -1,0 +1,775 @@
+Call audio for Bluetooth headsets, and calls that stayed silent
+
+The DSP can't reach a Bluetooth headset without the SLIMbus link that mainline
+doesn't support on this chip. Its "real time proxy" ports hand the sound of a
+call to the processor instead. q6afe-proxy makes a device file of them, q6voice
+only has to be told to use the ports 0x2000 and 0x2001 (rx_port, tx_port).
+The messages are those of Qualcomm's msm-4.19 kernel (techpack/audio).
+
+Also set up the mailbox of the DSP and the modem right away instead of at the
+first call. Both are described in the files.
+diff -ruN a/sound/soc/qcom/qdsp6/Makefile b/sound/soc/qcom/qdsp6/Makefile
+--- a/sound/soc/qcom/qdsp6/Makefile	2026-12-27 13:04:18.939154872 +0100
++++ b/sound/soc/qcom/qdsp6/Makefile	2026-12-27 13:04:18.995153300 +0100
+@@ -19,3 +19,4 @@
+ obj-$(CONFIG_SND_SOC_QDSP6_PRM_LPASS_CLOCKS) += q6prm-clocks.o
+ obj-$(CONFIG_SND_SOC_QDSP6_USB) += q6usb.o
+ obj-$(CONFIG_SND_SOC_QDSP6_VOICE) += q6voice.o
++obj-$(CONFIG_SND_SOC_QDSP6_VOICE) += q6afe-proxy.o
+diff -ruN a/sound/soc/qcom/qdsp6/q6afe-proxy.c b/sound/soc/qcom/qdsp6/q6afe-proxy.c
+--- a/sound/soc/qcom/qdsp6/q6afe-proxy.c	1970-01-01 01:00:00.000000000 +0100
++++ b/sound/soc/qcom/qdsp6/q6afe-proxy.c	2026-12-27 13:04:18.975153862 +0100
+@@ -0,0 +1,588 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Audio of calls for a headset the DSP can't reach itself (Bluetooth)
++ *
++ * The DSP has two "real time proxy" ports. To a call they look like a speaker
++ * and a microphone, but the samples go through shared memory. Reading the
++ * device file gives what the other side says, writing to it is the microphone.
++ * 48 kHz, mono, 16 bits. The ports run as long as the file is open.
++ *
++ * The messages are those of the AFE driver in Qualcomm's msm-4.19 kernel
++ * (techpack/audio: dsp/q6afe.c, asoc/msm-pcm-afe-v2.c, apr_audio-v2.h).
++ */
++
++#include <linux/completion.h>
++#include <linux/dma-mapping.h>
++#include <linux/fs.h>
++#include <linux/hrtimer.h>
++#include <linux/kfifo.h>
++#include <linux/miscdevice.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/platform_device.h>
++#include <linux/poll.h>
++#include <linux/soc/qcom/apr.h>
++#include <linux/spinlock.h>
++#include <linux/uaccess.h>
++#include <linux/wait.h>
++#include "q6afe-proxy.h"
++
++#define AFE_SERVICE_CMD_REGISTER_RT_PORT_DRIVER		0x000100e0
++#define AFE_SERVICE_CMD_UNREGISTER_RT_PORT_DRIVER	0x000100e1
++#define AFE_PORT_CMD_DEVICE_START			0x000100e5
++#define AFE_PORT_CMD_DEVICE_STOP			0x000100e6
++#define AFE_SERVICE_CMD_SHARED_MEM_MAP_REGIONS		0x000100ea
++#define AFE_SERVICE_CMDRSP_SHARED_MEM_MAP_REGIONS	0x000100eb
++#define AFE_SERVICE_CMD_SHARED_MEM_UNMAP_REGIONS	0x000100ec
++#define AFE_PORT_DATA_CMD_RT_PROXY_PORT_WRITE_V2	0x000100ed
++#define AFE_PORT_DATA_CMD_RT_PROXY_PORT_READ_V2		0x000100ee
++#define AFE_PORT_CMD_SET_PARAM_V2			0x000100ef
++#define AFE_EVENT_RT_PROXY_PORT_STATUS			0x00010105
++#define AFE_MODULE_AUDIO_DEV_INTERFACE			0x0001020c
++#define AFE_PARAM_ID_RT_PROXY_CONFIG			0x00010213
++#define ADSP_MEMORY_MAP_SHMEM8_4K_POOL			3
++
++#define PORT_RX		0x2000		/* what is heard */
++#define PORT_TX		0x2001		/* what is said */
++
++#define RATE		48000
++#define PERIOD_MS	10
++#define PERIOD		(RATE / 1000 * PERIOD_MS * 2)
++#define SLOTS		8
++#define SLOT_SIZE	1024
++#define BUF_SIZE	(2 * SLOTS * SLOT_SIZE)
++#define FIFO_SIZE	32768		/* 340 ms */
++/* The clocks of headset and DSP differ: don't let the delay grow */
++#define FIFO_MAX	(12 * PERIOD)
++#define FIFO_KEEP	(4 * PERIOD)
++#define CMD_TOKEN	0x100
++
++static struct {
++	struct mutex lock;		/* open, close, commands */
++	struct device *dev;		/* whose memory the DSP can reach */
++	u64 sid;
++	bool open;
++
++	void *buf;
++	dma_addr_t buf_dma;
++	u32 mem_handle;
++
++	spinlock_t data_lock;
++	struct kfifo down, up;
++	wait_queue_head_t wait;
++	struct hrtimer timer;
++	bool running;
++	bool gone;			/* the DSP restarted */
++	unsigned int slot;
++	unsigned int reads, writes, read_done, write_done, errors, dropped, silence;
++	unsigned int events[4];
++
++	u32 wait_opcode, status;
++	struct completion done;
++} px;
++
++static void px_event(const struct apr_resp_pkt *pkt)
++{
++	const u32 *p = pkt->payload;
++	unsigned long flags;
++
++	switch (pkt->hdr.opcode) {
++	case APR_BASIC_RSP_RESULT:
++		if (pkt->payload_size < 8)
++			return;
++		if (p[0] == AFE_PORT_DATA_CMD_RT_PROXY_PORT_READ_V2) {
++			unsigned int slot = pkt->hdr.token % SLOTS;
++
++			spin_lock_irqsave(&px.data_lock, flags);
++			if (p[1]) {
++				px.errors++;
++			} else if (px.running) {
++				px.read_done++;
++				if (kfifo_avail(&px.down) < PERIOD) {
++					/* nobody reads: only the newest counts */
++					px.dropped++;
++					kfifo_reset(&px.down);
++				}
++				dma_rmb();
++				kfifo_in(&px.down, px.buf + slot * SLOT_SIZE, PERIOD);
++			}
++			spin_unlock_irqrestore(&px.data_lock, flags);
++			wake_up_interruptible(&px.wait);
++			return;
++		}
++		if (p[0] == AFE_PORT_DATA_CMD_RT_PROXY_PORT_WRITE_V2) {
++			spin_lock_irqsave(&px.data_lock, flags);
++			if (p[1])
++				px.errors++;
++			else
++				px.write_done++;
++			spin_unlock_irqrestore(&px.data_lock, flags);
++			return;
++		}
++		if (pkt->hdr.token == CMD_TOKEN && p[0] == READ_ONCE(px.wait_opcode)) {
++			px.status = p[1];
++			/* the handle comes in a message of its own */
++			if (p[0] != AFE_SERVICE_CMD_SHARED_MEM_MAP_REGIONS || p[1])
++				complete(&px.done);
++		}
++		return;
++	case AFE_SERVICE_CMDRSP_SHARED_MEM_MAP_REGIONS:
++		if (pkt->payload_size < 4 ||
++		    READ_ONCE(px.wait_opcode) != AFE_SERVICE_CMD_SHARED_MEM_MAP_REGIONS)
++			return;
++		px.mem_handle = p[0];
++		px.status = 0;
++		complete(&px.done);
++		return;
++	case AFE_EVENT_RT_PROXY_PORT_STATUS:
++		if (pkt->payload_size >= 4 && p[0] >> 16 < ARRAY_SIZE(px.events))
++			px.events[p[0] >> 16]++;
++		return;
++	}
++}
++
++static void px_down(void)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&px.data_lock, flags);
++	px.gone = true;
++	px.running = false;
++	spin_unlock_irqrestore(&px.data_lock, flags);
++	wake_up_interruptible(&px.wait);
++}
++
++static const struct q6afe_proxy_ops px_ops = {
++	.event = px_event,
++	.down = px_down,
++};
++
++static int px_cmd(u32 opcode, const void *data, size_t len)
++{
++	struct {
++		struct apr_hdr hdr;
++		u8 data[64];
++	} __packed __aligned(4) msg = {
++		.hdr = {
++			.hdr_field = APR_SEQ_CMD_HDR_FIELD,
++			.pkt_size = APR_HDR_SIZE + len,
++			.src_port = Q6AFE_PROXY_CLIENT,
++			.token = CMD_TOKEN,
++			.opcode = opcode,
++		},
++	};
++	int ret;
++
++	if (len > sizeof(msg.data))
++		return -EMSGSIZE;
++	memcpy(msg.data, data, len);
++
++	px.status = 0;
++	reinit_completion(&px.done);
++	WRITE_ONCE(px.wait_opcode, opcode);
++	ret = q6afe_proxy_send((struct apr_pkt *)&msg);
++	if (ret >= 0)
++		ret = wait_for_completion_timeout(&px.done, HZ) ? 0 : -ETIMEDOUT;
++	WRITE_ONCE(px.wait_opcode, 0);
++	if (!ret && px.status)
++		ret = -EREMOTEIO;
++	if (ret)
++		dev_err(px.dev, "proxy: command %#x failed: %d, DSP status %u\n",
++			opcode, ret, px.status);
++	return ret;
++}
++
++static int px_port_cmd(u32 opcode, u16 port)
++{
++	__le16 p[2] = { cpu_to_le16(port) };
++
++	return px_cmd(opcode, p, sizeof(p));
++}
++
++static int px_configure(u16 port)
++{
++	struct {
++		__le16 port;
++		__le16 payload_size;
++		__le32 address[2];	/* none, it is in the message */
++		__le32 mem_handle;
++		__le32 module;
++		__le32 param;
++		__le16 param_size;
++		__le16 reserved;
++		struct {
++			__le32 version;
++			__le16 bits;
++			__le16 interleaved;
++			__le16 frame_size;
++			__le16 jitter;
++			__le16 low_water_mark;
++			__le16 high_water_mark;
++			__le32 rate;
++			__le16 channels;
++			__le16 reserved;
++		} __packed cfg;
++	} __packed p = {
++		.port = cpu_to_le16(port),
++		.payload_size = cpu_to_le16(12 + sizeof(p.cfg)),
++		.module = cpu_to_le32(AFE_MODULE_AUDIO_DEV_INTERFACE),
++		.param = cpu_to_le32(AFE_PARAM_ID_RT_PROXY_CONFIG),
++		.param_size = cpu_to_le16(sizeof(p.cfg)),
++		.cfg = {
++			.version = cpu_to_le32(1),
++			.bits = cpu_to_le16(16),
++			.interleaved = cpu_to_le16(1),
++			.frame_size = cpu_to_le16(PERIOD),
++			.jitter = cpu_to_le16(PERIOD),
++			.rate = cpu_to_le32(RATE),
++			.channels = cpu_to_le16(1),
++		},
++	};
++
++	return px_cmd(AFE_PORT_CMD_SET_PARAM_V2, &p, sizeof(p));
++}
++
++static int px_map(void)
++{
++	u64 addr = px.buf_dma | px.sid << 32;
++	struct {
++		__le16 pool;
++		__le16 regions;
++		__le32 flags;
++		__le32 lsw, msw, size;
++	} __packed p = {
++		.pool = cpu_to_le16(ADSP_MEMORY_MAP_SHMEM8_4K_POOL),
++		.regions = cpu_to_le16(1),
++		.lsw = cpu_to_le32(lower_32_bits(addr)),
++		.msw = cpu_to_le32(upper_32_bits(addr)),
++		.size = cpu_to_le32(BUF_SIZE),
++	};
++
++	return px_cmd(AFE_SERVICE_CMD_SHARED_MEM_MAP_REGIONS, &p, sizeof(p));
++}
++
++static void px_transfer(u32 opcode, u16 port, unsigned int slot, unsigned int offset)
++{
++	u64 addr = (px.buf_dma + offset + slot * SLOT_SIZE) | px.sid << 32;
++	struct {
++		struct apr_hdr hdr;
++		__le16 port;
++		__le16 reserved;
++		__le32 lsw, msw, mem_handle, bytes;
++	} __packed __aligned(4) msg = {
++		.hdr = {
++			.hdr_field = APR_SEQ_CMD_HDR_FIELD,
++			.pkt_size = sizeof(msg),
++			.src_port = Q6AFE_PROXY_CLIENT,
++			.token = slot,
++			.opcode = opcode,
++		},
++		.port = cpu_to_le16(port),
++		.lsw = cpu_to_le32(lower_32_bits(addr)),
++		.msw = cpu_to_le32(upper_32_bits(addr)),
++		.mem_handle = cpu_to_le32(px.mem_handle),
++		.bytes = cpu_to_le32(PERIOD),
++	};
++
++	if (q6afe_proxy_send((struct apr_pkt *)&msg) < 0)
++		px.errors++;
++}
++
++static enum hrtimer_restart px_timer(struct hrtimer *timer)
++{
++	void *out = px.buf + SLOTS * SLOT_SIZE;
++	unsigned int slot, len;
++	unsigned long flags;
++
++	spin_lock_irqsave(&px.data_lock, flags);
++	if (!px.running) {
++		spin_unlock_irqrestore(&px.data_lock, flags);
++		return HRTIMER_NORESTART;
++	}
++	slot = px.slot++ % SLOTS;
++	out += slot * SLOT_SIZE;
++	while (kfifo_len(&px.up) > FIFO_MAX) {
++		px.dropped++;
++		while (kfifo_len(&px.up) > FIFO_KEEP)
++			len = kfifo_out(&px.up, out, PERIOD);
++	}
++	len = kfifo_out(&px.up, out, PERIOD);
++	if (len < PERIOD) {
++		memset(out + len, 0, PERIOD - len);
++		px.silence++;
++	}
++	px.reads++;
++	px.writes++;
++	dma_wmb();
++	spin_unlock_irqrestore(&px.data_lock, flags);
++
++	px_transfer(AFE_PORT_DATA_CMD_RT_PROXY_PORT_WRITE_V2, PORT_TX, slot,
++		    SLOTS * SLOT_SIZE);
++	px_transfer(AFE_PORT_DATA_CMD_RT_PROXY_PORT_READ_V2, PORT_RX, slot, 0);
++
++	hrtimer_forward_now(timer, ms_to_ktime(PERIOD_MS));
++	return HRTIMER_RESTART;
++}
++
++/*
++ * The memory of the ordinary streams' driver: the DSP reads that too. Its
++ * device is there once the DSP runs, and is a new one after a restart.
++ */
++static int px_get_memory(void)
++{
++	struct platform_device *pdev;
++	struct of_phandle_args args;
++	struct device_node *np;
++	int ret;
++
++	np = of_find_compatible_node(NULL, NULL, "qcom,q6asm-dais");
++	if (!np)
++		return -ENODEV;
++	ret = of_parse_phandle_with_fixed_args(np, "iommus", 2, 0, &args);
++	pdev = of_find_device_by_node(np);
++	of_node_put(np);
++	if (!ret)
++		of_node_put(args.np);
++	if (!pdev)
++		return -ENODEV;
++
++	px.dev = &pdev->dev;
++	if (!ret) {
++		px.sid = args.args[0] & 0xf;
++		px.buf = dma_alloc_coherent(px.dev, BUF_SIZE, &px.buf_dma, GFP_KERNEL);
++		if (px.buf)
++			return 0;
++		ret = -ENOMEM;
++	}
++	put_device(px.dev);
++	return ret;
++}
++
++static void px_put_memory(void)
++{
++	dma_free_coherent(px.dev, BUF_SIZE, px.buf, px.buf_dma);
++	put_device(px.dev);
++}
++
++static void px_stop(int steps)
++{
++	unsigned long flags;
++	__le32 handle = cpu_to_le32(px.mem_handle);
++
++	spin_lock_irqsave(&px.data_lock, flags);
++	px.running = false;
++	spin_unlock_irqrestore(&px.data_lock, flags);
++	hrtimer_cancel(&px.timer);
++
++	if (!px.gone) {
++		if (steps > 6)
++			px_port_cmd(AFE_PORT_CMD_DEVICE_STOP, PORT_TX);
++		if (steps > 5)
++			px_port_cmd(AFE_PORT_CMD_DEVICE_STOP, PORT_RX);
++		if (steps > 2)
++			px_port_cmd(AFE_SERVICE_CMD_UNREGISTER_RT_PORT_DRIVER, PORT_TX);
++		if (steps > 1)
++			px_port_cmd(AFE_SERVICE_CMD_UNREGISTER_RT_PORT_DRIVER, PORT_RX);
++		if (steps > 0)
++			px_cmd(AFE_SERVICE_CMD_SHARED_MEM_UNMAP_REGIONS, &handle,
++			       sizeof(handle));
++	}
++	q6afe_proxy_unregister();
++	dev_info(px.dev, "proxy: %u/%u reads, %u/%u writes, %u errors, %u dropped, %u silent, events %u %u %u %u\n",
++		 px.read_done, px.reads, px.write_done, px.writes, px.errors,
++		 px.dropped, px.silence, px.events[0], px.events[1], px.events[2],
++		 px.events[3]);
++	px_put_memory();
++}
++
++static int px_start(void)
++{
++	int step = 0, ret;
++
++	px.gone = false;
++	px.slot = px.reads = px.writes = px.read_done = px.write_done = 0;
++	px.errors = px.dropped = px.silence = 0;
++	memset(px.events, 0, sizeof(px.events));
++	kfifo_reset(&px.up);
++	kfifo_reset(&px.down);
++
++	ret = px_get_memory();
++	if (ret)
++		return ret;
++	ret = q6afe_proxy_register(&px_ops);
++	if (ret) {
++		px_put_memory();
++		return ret;
++	}
++
++	ret = px_map();
++	if (ret)
++		goto err;
++	step = 1;
++	ret = px_port_cmd(AFE_SERVICE_CMD_REGISTER_RT_PORT_DRIVER, PORT_RX);
++	if (ret)
++		goto err;
++	step = 2;
++	ret = px_port_cmd(AFE_SERVICE_CMD_REGISTER_RT_PORT_DRIVER, PORT_TX);
++	if (ret)
++		goto err;
++	step = 3;
++	ret = px_configure(PORT_RX);
++	if (ret)
++		goto err;
++	step = 4;
++	ret = px_configure(PORT_TX);
++	if (ret)
++		goto err;
++	step = 5;
++	ret = px_port_cmd(AFE_PORT_CMD_DEVICE_START, PORT_RX);
++	if (ret)
++		goto err;
++	step = 6;
++	ret = px_port_cmd(AFE_PORT_CMD_DEVICE_START, PORT_TX);
++	if (ret)
++		goto err;
++
++	spin_lock_irq(&px.data_lock);
++	px.running = !px.gone;
++	spin_unlock_irq(&px.data_lock);
++	hrtimer_start(&px.timer, ms_to_ktime(PERIOD_MS), HRTIMER_MODE_REL);
++	return 0;
++err:
++	px_stop(step);
++	return ret;
++}
++
++static int px_open(struct inode *inode, struct file *file)
++{
++	int ret = -EBUSY;
++
++	mutex_lock(&px.lock);
++	if (!px.open) {
++		ret = px_start();
++		px.open = !ret;
++	}
++	mutex_unlock(&px.lock);
++	return ret ?: stream_open(inode, file);
++}
++
++static int px_release(struct inode *inode, struct file *file)
++{
++	mutex_lock(&px.lock);
++	px_stop(7);
++	px.open = false;
++	mutex_unlock(&px.lock);
++	return 0;
++}
++
++static ssize_t px_read(struct file *file, char __user *to, size_t count, loff_t *pos)
++{
++	u8 data[PERIOD];
++	unsigned int len;
++	int ret;
++
++	if (count < 2)
++		return -EINVAL;
++	if (file->f_flags & O_NONBLOCK) {
++		if (kfifo_is_empty(&px.down))
++			return px.gone ? -EIO : -EAGAIN;
++	} else {
++		ret = wait_event_interruptible(px.wait, !kfifo_is_empty(&px.down) || px.gone);
++		if (ret)
++			return ret;
++	}
++	spin_lock_irq(&px.data_lock);
++	len = kfifo_out(&px.down, data, min_t(size_t, count & ~1, sizeof(data)));
++	spin_unlock_irq(&px.data_lock);
++	if (!len)
++		return -EIO;
++	return copy_to_user(to, data, len) ? -EFAULT : len;
++}
++
++/* Never waits. What is too much is thrown away, late speech is no use. */
++static ssize_t px_write(struct file *file, const char __user *from, size_t count, loff_t *pos)
++{
++	u8 data[PERIOD];
++	unsigned int len;
++
++	if (px.gone)
++		return -EIO;
++	if (count < 2)
++		return -EINVAL;
++	len = min_t(size_t, count & ~1, sizeof(data));
++	if (copy_from_user(data, from, len))
++		return -EFAULT;
++	spin_lock_irq(&px.data_lock);
++	if (kfifo_avail(&px.up) >= len)
++		kfifo_in(&px.up, data, len);
++	else
++		px.dropped++;
++	spin_unlock_irq(&px.data_lock);
++	return len;
++}
++
++static __poll_t px_poll(struct file *file, poll_table *table)
++{
++	poll_wait(file, &px.wait, table);
++	if (px.gone)
++		return EPOLLERR | EPOLLHUP;
++	return EPOLLOUT | EPOLLWRNORM |
++	       (kfifo_is_empty(&px.down) ? 0 : EPOLLIN | EPOLLRDNORM);
++}
++
++static const struct file_operations px_fops = {
++	.owner = THIS_MODULE,
++	.open = px_open,
++	.release = px_release,
++	.read = px_read,
++	.write = px_write,
++	.poll = px_poll,
++};
++
++static struct miscdevice px_misc = {
++	.minor = MISC_DYNAMIC_MINOR,
++	.name = "q6afe-proxy",
++	.fops = &px_fops,
++};
++
++static int __init px_init(void)
++{
++	int ret;
++
++	mutex_init(&px.lock);
++	spin_lock_init(&px.data_lock);
++	init_waitqueue_head(&px.wait);
++	init_completion(&px.done);
++	hrtimer_setup(&px.timer, px_timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
++
++	ret = kfifo_alloc(&px.down, FIFO_SIZE, GFP_KERNEL);
++	if (ret)
++		return ret;
++	ret = kfifo_alloc(&px.up, FIFO_SIZE, GFP_KERNEL);
++	if (ret)
++		goto err_down;
++	ret = misc_register(&px_misc);
++	if (ret)
++		goto err_up;
++	return 0;
++
++err_up:
++	kfifo_free(&px.up);
++err_down:
++	kfifo_free(&px.down);
++	return ret;
++}
++module_init(px_init);
++
++static void __exit px_exit(void)
++{
++	misc_deregister(&px_misc);
++	kfifo_free(&px.up);
++	kfifo_free(&px.down);
++}
++module_exit(px_exit);
++
++MODULE_DESCRIPTION("Call audio through the processor");
++MODULE_LICENSE("GPL");
+diff -ruN a/sound/soc/qcom/qdsp6/q6afe-proxy.h b/sound/soc/qcom/qdsp6/q6afe-proxy.h
+--- a/sound/soc/qcom/qdsp6/q6afe-proxy.h	1970-01-01 01:00:00.000000000 +0100
++++ b/sound/soc/qcom/qdsp6/q6afe-proxy.h	2026-12-27 13:04:18.979153750 +0100
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __Q6AFE_PROXY_H__
++#define __Q6AFE_PROXY_H__
++
++struct apr_pkt;
++struct apr_resp_pkt;
++
++/* the DSP answers to this port */
++#define Q6AFE_PROXY_CLIENT	0x5250
++
++struct q6afe_proxy_ops {
++	/* both with a spinlock held */
++	void (*event)(const struct apr_resp_pkt *pkt);
++	void (*down)(void);
++};
++
++int q6afe_proxy_register(const struct q6afe_proxy_ops *ops);
++void q6afe_proxy_unregister(void);
++int q6afe_proxy_send(struct apr_pkt *pkt);
++
++#endif
+diff -ruN a/sound/soc/qcom/qdsp6/q6afe.c b/sound/soc/qcom/qdsp6/q6afe.c
+--- a/sound/soc/qcom/qdsp6/q6afe.c	2026-12-27 13:04:18.915155545 +0100
++++ b/sound/soc/qcom/qdsp6/q6afe.c	2026-12-27 13:04:18.995153300 +0100
+@@ -23,6 +23,7 @@
+ #include "q6dsp-errno.h"
+ #include "q6core.h"
+ #include "q6afe.h"
++#include "q6afe-proxy.h"
+ 
+ /* AFE CMDs */
+ #define AFE_PORT_CMD_DEVICE_START	0x000100E5
+@@ -1005,6 +1006,75 @@
+ 	return ret;
+ }
+ 
++/*
++ * q6afe-proxy talks to the DSP for itself, through our device. What is sent to
++ * its port goes there.
++ */
++static DEFINE_SPINLOCK(q6afe_proxy_lock);
++static const struct q6afe_proxy_ops *q6afe_proxy_ops;
++static struct apr_device *q6afe_proxy_adev;
++
++int q6afe_proxy_register(const struct q6afe_proxy_ops *ops)
++{
++	unsigned long flags;
++	int ret = 0;
++
++	spin_lock_irqsave(&q6afe_proxy_lock, flags);
++	if (!q6afe_proxy_adev)
++		ret = -ENODEV;
++	else if (q6afe_proxy_ops)
++		ret = -EBUSY;
++	else
++		q6afe_proxy_ops = ops;
++	spin_unlock_irqrestore(&q6afe_proxy_lock, flags);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6afe_proxy_register);
++
++void q6afe_proxy_unregister(void)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&q6afe_proxy_lock, flags);
++	q6afe_proxy_ops = NULL;
++	spin_unlock_irqrestore(&q6afe_proxy_lock, flags);
++}
++EXPORT_SYMBOL_GPL(q6afe_proxy_unregister);
++
++int q6afe_proxy_send(struct apr_pkt *pkt)
++{
++	unsigned long flags;
++	int ret = -ENODEV;
++
++	spin_lock_irqsave(&q6afe_proxy_lock, flags);
++	if (q6afe_proxy_adev)
++		ret = apr_send_pkt(q6afe_proxy_adev, pkt);
++	spin_unlock_irqrestore(&q6afe_proxy_lock, flags);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(q6afe_proxy_send);
++
++static void q6afe_proxy_event(const struct apr_resp_pkt *data)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&q6afe_proxy_lock, flags);
++	if (q6afe_proxy_ops)
++		q6afe_proxy_ops->event(data);
++	spin_unlock_irqrestore(&q6afe_proxy_lock, flags);
++}
++
++static void q6afe_proxy_set_device(struct apr_device *adev)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&q6afe_proxy_lock, flags);
++	q6afe_proxy_adev = adev;
++	if (!adev && q6afe_proxy_ops)
++		q6afe_proxy_ops->down();
++	spin_unlock_irqrestore(&q6afe_proxy_lock, flags);
++}
++
+ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *data)
+ {
+ 	struct q6afe *afe = dev_get_drvdata(&adev->dev);
+@@ -1016,6 +1086,11 @@
+ 	if (!data->payload_size)
+ 		return 0;
+ 
++	if (hdr->dest_port == Q6AFE_PROXY_CLIENT) {
++		q6afe_proxy_event(data);
++		return 0;
++	}
++
+ 	switch (hdr->opcode) {
+ 	case APR_BASIC_RSP_RESULT: {
+ 		res = data->payload;
+@@ -1984,10 +2059,16 @@
+ 	spin_lock_init(&afe->port_list_lock);
+ 
+ 	dev_set_drvdata(dev, afe);
++	q6afe_proxy_set_device(adev);
+ 
+ 	return devm_of_platform_populate(dev);
+ }
+ 
++static void q6afe_remove(struct apr_device *adev)
++{
++	q6afe_proxy_set_device(NULL);
++}
++
+ #ifdef CONFIG_OF
+ static const struct of_device_id q6afe_device_id[]  = {
+ 	{ .compatible = "qcom,q6afe" },
+@@ -1998,6 +2079,7 @@
+ 
+ static struct apr_driver qcom_q6afe_driver = {
+ 	.probe = q6afe_probe,
++	.remove = q6afe_remove,
+ 	.callback = q6afe_callback,
+ 	.driver = {
+ 		.name = "qcom-q6afe",
+diff -ruN a/sound/soc/qcom/qdsp6/q6voice.c b/sound/soc/qcom/qdsp6/q6voice.c
+--- a/sound/soc/qcom/qdsp6/q6voice.c	2026-12-27 13:04:18.939154872 +0100
++++ b/sound/soc/qcom/qdsp6/q6voice.c	2026-12-27 13:04:18.995153300 +0100
+@@ -174,7 +174,11 @@
+ static uint tx_topology = 0x10f70;
+ module_param(tx_topology, uint, 0644);
+ MODULE_PARM_DESC(tx_topology, "Processing of what is said");
+-static bool auto_mailbox;
++/*
++ * Waiting for the first call is too late: some minutes after the modem's start
++ * it no longer notices, and calls stay silent.
++ */
++static bool auto_mailbox = true;
+ module_param(auto_mailbox, bool, 0644);
+ MODULE_PARM_DESC(auto_mailbox, "Set up the mailbox as soon as the DSP is linked to the modem");
+ 
