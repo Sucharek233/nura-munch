@@ -117,8 +117,20 @@ SDX55, ported from alioth: kernel 0007, `munch-modem`, patched ModemManager.
   and the modem exchange speech over MHI (`mhi_satellite`, `q6voice`). Both
   directions, volume (through the amplifiers' gain) and the speaker button are
   tested. The mute button isn't confirmed.
-- **Bluetooth in calls:** no call audio over Bluetooth. After a call, the output
-  doesn't switch back to the headphones that were active before it.
+- **Bluetooth in calls:** works with a WH-CH720N, both directions. Android links
+  the DSP and the Bluetooth chip over SLIMbus, which mainline lacks for this
+  chip. Here the DSP's proxy ports (0x2000, 0x2001) hand the sound to the
+  processor (`q6afe-proxy`, kernel 0023), and `callaudio-headset` carries it to
+  PulseAudio's headset profile. That profile needs RFCOMM in the kernel. The
+  speaker button moves a call to the phone and back in about a second. Not
+  tested: mute with a headset, a headset that is turned off during a call.
+- **PulseAudio crash:** it aborted once when a call on the headset ended. A sound
+  that a notification had turned down moved to another output, which 17.0 can't
+  take. Reproduced without a call. Fixed in our `pulseaudio` package, not
+  confirmed on the phone yet.
+- **Mailbox:** the memory DSP and modem exchange speech in is set up as soon as
+  they are linked (`auto_mailbox`). When it waited for the first call and that
+  came late, the whole boot had silent calls without any error.
 - **Crash in a long suspend:** the modem asks the host to store its settings and
   asserts when nobody answers. In place: WAKE# (GPIO 87) armed in the MHI driver,
   radio off before shutdown, retries when the modem starts in crash dump mode,
@@ -159,18 +171,11 @@ Tested on r28, unplugged: three calls and SMS woke the phone almost at once, and
 ringing stopped when the caller hung up. Open:
 
 - a long sleep (over 5 minutes) and standby drain
-- **call audio was silent for one whole boot**, a reboot fixed it. No errors, and
-  the log looks the same as with sound. In that boot the first call with audio
-  came after 8 sleeps, the last one 4 minutes long. In the good boot the first
-  one came before any sleep, and calls after sleeps of up to 85 s had sound, also
-  one that woke the phone. So either the first call must come before a sleep, or
-  a longer sleep breaks it. Not known yet, parked. To pick it up again:
-  1. After a call with sound, sleep 5 minutes or more, then answer a call.
-     Silent: the long sleep breaks it.
-  2. With sound: reboot, sleep a few times, then make the first call. Silent:
-     the first call has to come before a sleep.
-  3. Don't reboot once it is silent: look at the DSP's MHI channels (50, 51)
-     and the voice session in that state
+- **call audio was silent for one whole boot**, a reboot fixed it. Very likely
+  solved: seen again on 2026-12-27, first call 13 minutes after the start and no
+  sleep before it. The mailbox was only set up at that call. Since it is set up
+  at the start, a first call after 28 minutes had sound. Calls after a long
+  sleep haven't been tested with it
 - the phone stays awake for a while after a settings save
 - the 2 ms polling still runs while the phone is awake and may not be needed now
 - mobile data doesn't wake the phone: ModemManager and NetworkManager disconnect

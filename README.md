@@ -42,8 +42,9 @@ one comes from: [docs/HARDWARE.md](docs/HARDWARE.md).
   calibration are only read, never written.
 - **With two SIMs, one is used at a time.** Switch with `mmcli -m any --set-primary-sim-slot=2` (about 3 s).
   One SIM works in either slot.
-- **Calls work**, on the earpiece and the loudspeaker. They drop to 2G, there is
-  no VoLTE yet. The loudspeaker is kept 5 dB quieter in calls than in media.
+- **Calls work**, on the earpiece, the loudspeaker and Bluetooth headsets. They
+  drop to 2G, there is no VoLTE yet. The loudspeaker is kept 5 dB quieter in
+  calls than in media.
 - **Calls and SMS wake a sleeping phone.**
 
 ## Credits
@@ -71,6 +72,16 @@ the F4's sensor application, which lays out its messages differently.
 packaged for Debian by Manuel Traut, with a few changes of ours, and
 [neard](https://github.com/linux-nfc/neard). Found through the
 [postmarketOS wiki](https://wiki.postmarketos.org/wiki/NFC).
+
+**Calls on Bluetooth headsets.**
+
+- Qualcomm's msm-4.19 audio drivers, as published in
+  [LineageOS' kernel for Xiaomi SM8250](https://github.com/LineageOS/android_kernel_xiaomi_sm8250/tree/lineage-20/techpack/audio):
+  the messages for the DSP's proxy ports (patch 0023)
+- hakios-alioth: the hint that calls stay silent unless the voice mailbox is set
+  up before the first one (`voice_mailbox_early`)
+- Dylan Van Assche's [draft for sdm845](https://gitlab.com/sdm845-mainline/linux/-/merge_requests/99):
+  how the SLIMbus way would look. Not used
 
 Sources for the other hardware are listed in [docs/HARDWARE.md](docs/HARDWARE.md)
 and in the headers of the patches.

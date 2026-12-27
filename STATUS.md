@@ -56,7 +56,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 |---|---|---|
 | Wi-Fi | ✅ Works | |
 | Bluetooth | ✅ Works | |
-| Bluetooth audio | 🟡 Partial | Media works, and the output can be switched. No call audio, and the output doesn't go back to the headphones after a call |
+| Bluetooth audio | ✅ Works | Music, headset microphone and calls. Buttons on the headset don't answer or end calls |
 | NFC | ✅ Works | Reading tags, with the GNFC app: text, links, contacts. NFC is only on while the app is open. No writing, no payments |
 | GPS | ✅ Works | Also behind a window. The first position takes 24 to 78 s, no assistance data is used |
 | USB networking | ✅ Works | |
@@ -66,7 +66,7 @@ Technical details and history: [docs/MILESTONES.md](docs/MILESTONES.md).
 
 | Feature | Status | Notes |
 |---|---|---|
-| Calls | 🟡 Partial | Sound works both ways, on earpiece and speaker, not over Bluetooth. Was silent once after several sleeps, until a reboot |
+| Calls | ✅ Works | Sound works both ways, on earpiece, speaker and Bluetooth headphones |
 | VoLTE | ❌ Broken | Calls drop to 2G |
 | SMS | ✅ Works | |
 | Mobile data | ✅ Works | 4G and 5G |

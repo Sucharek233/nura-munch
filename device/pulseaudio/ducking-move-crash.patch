@@ -1,0 +1,28 @@
+Subject: [PATCH] stream-interaction: remove the volume factor before a move
+
+A ducked stream that moved to another sink was forgotten, but kept its volume
+factor. After the move it was ducked again, and adding the same factor twice
+aborts the daemon:
+
+  Assertion 'pa_hashmap_put(i->volume_factor_items, v->key, v) >= 0' failed at
+  ../src/pulsecore/sink-input.c:1480, function pa_sink_input_add_volume_factor()
+
+Happens when an output comes or goes during a notification sound.
+---
+--- a/src/modules/stream-interaction.c	2026-12-27 14:43:56.848616135 +0100
++++ b/src/modules/stream-interaction.c	2026-12-27 14:43:56.868615835 +0100
+@@ -293,8 +293,12 @@
+     pa_object_assert_ref(stream);
+ 
+     if (!create)
+-        for (j = 0; j < u->n_groups; j++)
+-            pa_hashmap_remove(u->groups[j]->interaction_state, stream);
++        for (j = 0; j < u->n_groups; j++) {
++            /* The volume factor stays with a stream that moves. Take it off, it
++             * is added again after the move if it's still needed. */
++            if (pa_hashmap_remove(u->groups[j]->interaction_state, stream) && u->duck)
++                pa_sink_input_remove_volume_factor(PA_SINK_INPUT(stream), u->groups[j]->name);
++        }
+ 
+     if ((pa_sink_input_isinstance(stream) && !PA_SINK_INPUT(stream)->sink) ||
+         (pa_source_output_isinstance(stream) && !PA_SOURCE_OUTPUT(stream)->source))

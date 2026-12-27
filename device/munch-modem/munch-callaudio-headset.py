@@ -46,7 +46,9 @@ def main():
         time.sleep(0.1)
 
     play = subprocess.Popen(
-        ["pacat", *PCM, "--device=" + sink, "--latency-msec=60"],
+        # with a role, notifications don't turn the call down
+        ["pacat", *PCM, "--device=" + sink, "--latency-msec=60",
+         "--property=media.role=production"],
         stdin=subprocess.PIPE)
     record = subprocess.Popen(
         ["parec", *PCM, "--device=" + source, "--latency-msec=20"],
