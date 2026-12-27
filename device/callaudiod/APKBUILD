@@ -1,10 +1,11 @@
-# Alpine's package plus speaker/earpiece switching with PulseAudio 17 (0100).
+# Alpine's package plus speaker/earpiece switching with PulseAudio 17 (0100)
+# and a speaker state that doesn't outlast the call (0101).
 # pkgrel is high so it wins over Alpine's build of the same version.
 # Contributor: TimotheeLF <timotheel-f@protonmail.com>
 # Maintainer: TimotheeLF <timotheel-f@protonmail.com>
 pkgname=callaudiod
 pkgver=0.1.99
-pkgrel=51
+pkgrel=52
 pkgdesc="Call audio routing daemon"
 url="https://gitlab.com/mobian1/callaudiod"
 arch="aarch64"
@@ -17,6 +18,7 @@ subpackages="
 	"
 source="https://gitlab.com/mobian1/callaudiod/-/archive/$pkgver/callaudiod-$pkgver.tar.gz
 	0100-pulse-switch-profile.patch
+	0101-pulse-speaker-off-with-mode.patch
 	"
 
 build() {
@@ -44,4 +46,5 @@ callaudiocli() {
 sha512sums="
 8243189cae4ea2d37f7773eaaf1f66b80357ca2803adcaed3eb57f57fce80c13e0667f1be7bac00256318f2cc2f790c388f1d56496d22f34377c4d6a0b43e5c0  callaudiod-0.1.99.tar.gz
 d95cfd6098f7af69028c3f8b827e9baeaaf2e187ace7ccdca388e8db3fb3cc0be6c69b7b8f7ad20e9f500f137497670b74c5fa06fb2a86c7b19e727b5c95f2dc  0100-pulse-switch-profile.patch
+0e61c3ecbc7912f8fa7810d586aaf7d90e7e8c382b22c75fd3d279cd2a5000e5cc8a7bf70fba2a539278ff60ed637a874d2e5aafa97a28004bc930d87fee9409  0101-pulse-speaker-off-with-mode.patch
 "

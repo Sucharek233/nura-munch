@@ -194,6 +194,9 @@ class CallAudio:
             self.headsets.add(card)
             self.pactl("set-card-profile", card,
                        profile if self.route else "off")
+            if self.route:
+                # the volume buttons change the default output
+                self.set_default_sink(card, profile)
         ports = PROXY_PORTS if self.route else PORTS
         try:
             for name, value in ports.items():
@@ -204,14 +207,17 @@ class CallAudio:
         log.info("the call is on %s", "the headset" if self.route
                  else "the phone")
 
+    def set_default_sink(self, card, profile):
+        self.pactl("set-default-sink", "%s.%s" % (
+            card.replace("bluez_card", "bluez_sink"), profile))
+
     def restore_headsets(self):
         """back to music, and the sound back to them"""
         for card in self.headsets:
             if self.pactl("list", "short", "cards").find(card.encode()) < 0:
                 continue
             self.pactl("set-card-profile", card, MUSIC_PROFILE)
-            self.pactl("set-default-sink", "%s.%s" % (
-                card.replace("bluez_card", "bluez_sink"), MUSIC_PROFILE))
+            self.set_default_sink(card, MUSIC_PROFILE)
         self.headsets = set()
 
     # the sound

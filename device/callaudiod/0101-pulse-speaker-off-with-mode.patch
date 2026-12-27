@@ -1,0 +1,26 @@
+Subject: [PATCH] pulse: turn the speaker state off along with a mode change
+
+A call that ended with the speaker on left the state on, also for the next
+call, which really starts on the earpiece. Its speaker button then did nothing
+at first.
+---
+--- a/src/cad-pulse.c	2026-12-27 14:24:53.009803014 +0100
++++ b/src/cad-pulse.c	2026-12-27 14:24:53.037802593 +0100
+@@ -823,6 +823,17 @@
+                         operation->pulse->audio_mode = new_value;
+                         g_object_set(operation->pulse->manager, "audio-mode", new_value, NULL);
+                     }
++                    /*
++                     * Without a voice profile this has just selected the
++                     * earpiece, or whatever is best outside of calls. A
++                     * speaker left on must not count for the next call.
++                     */
++                    if (!operation->pulse->has_voice_profile &&
++                        operation->pulse->speaker_state != CALL_AUDIO_SPEAKER_OFF) {
++                        operation->pulse->speaker_state = CALL_AUDIO_SPEAKER_OFF;
++                        g_object_set(operation->pulse->manager, "speaker-state",
++                                     CALL_AUDIO_SPEAKER_OFF, NULL);
++                    }
+                     break;
+                 case CAD_OPERATION_ENABLE_SPEAKER:
+                     if (operation->pulse->speaker_state != new_value) {
